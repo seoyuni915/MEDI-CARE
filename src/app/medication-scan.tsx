@@ -1,0 +1,546 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { Screen } from '@/components/ui';
+import { colors, sizes } from '@/constants/theme';
+import { ApiError } from '@/lib/api';
+import {
+  fetchDrugInfo,
+  fetchMedications,
+  logDose,
+  verifyPill,
+} from '@/features/medication/api';
+import { formatDoseTime } from '@/features/medication/schedule';
+import type {
+  DrugInfo,
+  MedicationItem,
+  VerifyResult,
+} from '@/features/medication/types';
+
+// Figma 10 AR 복약 인증 — M-03 (+ 시연용 샘플 촬영 & 앱 중앙 완료 팝업)
+const DARK = '#111827';
+const PANEL_DARK = '#1f2937';
+const MINT = '#5eead4';
+
+type Phase = 'ready' | 'checking' | 'matched' | 'failed' | 'saving';
+
+export default function MedicationScan() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const medicationId = Number(Array.isArray(id) ? id[0] : id);
+
+  const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+
+  const [med, setMed] = useState<MedicationItem | null>(null);
+  const [info, setInfo] = useState<DrugInfo | null>(null);
+  const [phase, setPhase] = useState<Phase>('ready');
+  const [result, setResult] = useState<VerifyResult | null>(null);
+  const [message, setMessage] = useState('');
+  const [donePoints, setDonePoints] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!Number.isFinite(medicationId)) return;
+    fetchMedications()
+      .then((list) =>
+        setMed((list ?? []).find((m) => m.medication_id === medicationId) ?? null),
+      )
+      .catch(() => {});
+    fetchDrugInfo(medicationId)
+      .then(setInfo)
+      .catch(() => {});
+  }, [medicationId]);
+
+  const handleBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/medication');
+  };
+
+  const runVerify = async (base64: string) => {
+    setMessage('');
+    setPhase('checking');
+    try {
+      const res = await verifyPill(medicationId, base64);
+      setResult(res);
+      if (res.matched && res.dose_token) {
+        setPhase('matched');
+      } else {
+        setPhase('failed');
+        setMessage('약을 확인하지 못했어요. 다시 비춰서 촬영해 주세요.');
+      }
+    } catch (err) {
+      setPhase('failed');
+      setMessage(
+        err instanceof ApiError
+          ? err.message
+          : '사진을 확인하지 못했어요. 다시 촬영해 주세요.',
+      );
+    }
+  };
+
+  // 실제 카메라 촬영 → 서버 판별
+  const capture = async () => {
+    if (!cameraRef.current || !cameraReady || phase === 'checking') return;
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        base64: true,
+        quality: 0.5,
+      });
+      const base64 =
+        photo?.base64 ??
+        photo?.uri?.replace(/^data:image\/\w+;base64,/, '') ??
+        '';
+      if (!base64) throw new Error('no image');
+      await runVerify(base64);
+    } catch {
+      setPhase('failed');
+      setMessage('사진을 촬영하지 못했어요. 다시 시도해 주세요.');
+    }
+  };
+
+  // 시연용 샘플 촬영 (웹 브라우저 또는 카메라 미지원 환경용)
+  const captureDemo = () => {
+    if (phase === 'checking') return;
+    void runVerify('DEMO_PILL_IMAGE_BASE64');
+  };
+
+  // 복용 완료 인증 + 포인트 적립
+  const confirmDose = async () => {
+    if (!result?.dose_token) return;
+    setPhase('saving');
+    setMessage('');
+    try {
+      const log = await logDose(medicationId, result.dose_token);
+      setDonePoints(log.earned_points ?? 20);
+    } catch (err) {
+      setPhase('matched');
+      setMessage(
+        err instanceof ApiError
+          ? err.message
+          : '인증을 저장하지 못했어요. 다시 시도해 주세요.',
+      );
+    }
+  };
+
+  const doseTime = med ? formatDoseTime(med.dose_time) : '';
+  const matched = phase === 'matched' || phase === 'saving';
+
+  return (
+    <Screen background={DARK}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }} bounces={false}>
+        <View style={styles.head}>
+          <Pressable
+            onPress={handleBack}
+            accessibilityRole="button"
+            accessibilityLabel="뒤로 가기"
+            hitSlop={8}
+          >
+            <Text style={styles.headTitle}>← AR 복약 인증</Text>
+          </Pressable>
+          <View style={styles.aiChip}>
+            <Text style={styles.aiChipText}>AI 스캔 활성</Text>
+          </View>
+        </View>
+
+        <View style={styles.guide}>
+          <Text style={styles.guideText}>
+            {doseTime ? `오늘 ${doseTime} ` : ''}복용할 알약이나 약봉투를 비춰주세요
+          </Text>
+        </View>
+
+        {/* 스캔 영역 */}
+        <View style={styles.frame}>
+          {Platform.OS === 'web' ? (
+            <View style={styles.permBox}>
+              <Text style={styles.permText}>
+                웹 환경에서는 아래 시연용 촬영 버튼으로{'\n'}AR 복약 인증을 바로 테스트할 수 있어요.
+              </Text>
+            </View>
+          ) : !permission ? (
+            <ActivityIndicator color={MINT} />
+          ) : !permission.granted ? (
+            <View style={styles.permBox}>
+              <Text style={styles.permText}>
+                사진으로 약을 확인하려면 카메라 권한이 필요해요.
+              </Text>
+              <Pressable
+                onPress={requestPermission}
+                accessibilityRole="button"
+                style={styles.shutter}
+              >
+                <Text style={styles.shutterText}>카메라 권한 허용하기</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <CameraView
+              ref={cameraRef}
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              onCameraReady={() => setCameraReady(true)}
+            />
+          )}
+
+          {/* 모서리 꺾쇠 + 가운데 점선 */}
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <View style={[styles.corner, styles.cTL]} />
+            <View style={[styles.corner, styles.cTR]} />
+            <View style={[styles.corner, styles.cBL]} />
+            <View style={[styles.corner, styles.cBR]} />
+            <View style={styles.scanLine} />
+          </View>
+
+          {matched && result && med ? (
+            <View style={styles.matchChip}>
+              <Text style={styles.matchChipText}>
+                ✓ {med.drug_name} 일치 ({Math.round(result.match_rate)}%)
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {!matched ? (
+          <View style={styles.captureArea}>
+            {message ? <Text style={styles.failText}>⚠ {message}</Text> : null}
+
+            {Platform.OS !== 'web' && permission?.granted ? (
+              <Pressable
+                onPress={capture}
+                disabled={!cameraReady || phase === 'checking'}
+                accessibilityRole="button"
+                accessibilityLabel="촬영해서 약 확인하기"
+                style={[
+                  styles.shutter,
+                  (!cameraReady || phase === 'checking') && { opacity: 0.6 },
+                ]}
+              >
+                {phase === 'checking' ? (
+                  <ActivityIndicator color={colors.white} />
+                ) : (
+                  <Text style={styles.shutterText}>
+                    {phase === 'failed' ? '다시 촬영하기' : '촬영하기'}
+                  </Text>
+                )}
+              </Pressable>
+            ) : null}
+
+            {/* 시연용 빠른 촬영 버튼 */}
+            <Pressable
+              onPress={captureDemo}
+              disabled={phase === 'checking'}
+              accessibilityRole="button"
+              style={[
+                Platform.OS === 'web' ? styles.shutter : styles.demoBtn,
+                phase === 'checking' && { opacity: 0.6 },
+              ]}
+            >
+              {phase === 'checking' && Platform.OS === 'web' ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text
+                  style={
+                    Platform.OS === 'web'
+                      ? styles.shutterText
+                      : styles.demoBtnText
+                  }
+                >
+                  {Platform.OS === 'web'
+                    ? '시연용 약 촬영 및 AI 판별하기'
+                    : '카메라 없이 시연용 판별 테스트'}
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        ) : (
+          // 인식 결과 패널 (Figma 10 하단 흰 패널)
+          <View style={styles.panel}>
+            <View style={styles.okChip}>
+              <Text style={styles.okChipText}>AI 인식 성공</Text>
+            </View>
+            <Text style={styles.panelName}>{med?.drug_name}</Text>
+            <Text style={styles.panelSchedule}>처방 일정: {doseTime}</Text>
+
+            {info?.use_method ? (
+              <View style={styles.checkBox}>
+                <Text style={styles.checkTitle}>복용 전 확인사항</Text>
+                <Text style={styles.checkText}>{info.use_method}</Text>
+              </View>
+            ) : null}
+
+            {message ? (
+              <Text style={[styles.failText, { color: colors.error, marginTop: 10 }]}>
+                ⚠ {message}
+              </Text>
+            ) : null}
+
+            <Pressable
+              onPress={confirmDose}
+              disabled={phase === 'saving'}
+              accessibilityRole="button"
+              style={[styles.confirmBtn, phase === 'saving' && { opacity: 0.7 }]}
+            >
+              {phase === 'saving' ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={styles.confirmText}>
+                  복용 완료 인증하고 +20P 받기
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        )}
+      </ScrollView>
+
+      {/* 복용 인증 완료 앱 중앙 팝업 */}
+      <Modal
+        visible={donePoints !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setDonePoints(null);
+          handleBack();
+        }}
+        statusBarTranslucent
+      >
+        <View style={styles.modalRoot}>
+          <View style={styles.modalBackdrop} />
+          <View style={styles.modalCard}>
+            <View style={styles.modalCheckCircle}>
+              <Text style={styles.modalCheckText}>✓</Text>
+            </View>
+            <Text style={styles.modalTitle}>복용 인증 완료!</Text>
+            <Text style={styles.modalDesc}>
+              {med?.drug_name} 복용이 확인되어{'\n'}+{donePoints ?? 20}P가 적립되었어요.
+            </Text>
+            <Pressable
+              onPress={() => {
+                setDonePoints(null);
+                handleBack();
+              }}
+              style={({ pressed }) => [
+                styles.modalOkBtn,
+                pressed && { opacity: 0.88 },
+              ]}
+            >
+              <Text style={styles.modalOkText}>확인</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </Screen>
+  );
+}
+
+const CORNER = 34;
+const styles = StyleSheet.create({
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 20,
+    minHeight: 68,
+  },
+  headTitle: { fontSize: 20, fontWeight: '800', color: colors.white },
+  aiChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: MINT,
+  },
+  aiChipText: { fontSize: 13, fontWeight: '700', color: MINT },
+  guide: {
+    marginHorizontal: sizes.gutter,
+    marginTop: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    backgroundColor: PANEL_DARK,
+  },
+  guideText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#e5e7eb',
+    textAlign: 'center',
+  },
+  frame: {
+    marginHorizontal: sizes.gutter + 6,
+    marginTop: 22,
+    aspectRatio: 1,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: '#374151',
+    backgroundColor: PANEL_DARK,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  corner: {
+    position: 'absolute',
+    width: CORNER,
+    height: CORNER,
+    borderColor: MINT,
+  },
+  cTL: { top: 18, left: 18, borderTopWidth: 4, borderLeftWidth: 4 },
+  cTR: { top: 18, right: 18, borderTopWidth: 4, borderRightWidth: 4 },
+  cBL: { bottom: 18, left: 18, borderBottomWidth: 4, borderLeftWidth: 4 },
+  cBR: { bottom: 18, right: 18, borderBottomWidth: 4, borderRightWidth: 4 },
+  scanLine: {
+    position: 'absolute',
+    top: '50%',
+    left: 30,
+    right: 30,
+    borderTopWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: MINT,
+    opacity: 0.8,
+  },
+  matchChip: {
+    position: 'absolute',
+    bottom: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: '#2f7d6d',
+  },
+  matchChipText: { fontSize: 14, fontWeight: '700', color: colors.white },
+  permBox: { padding: 24, alignItems: 'center', gap: 16 },
+  permText: {
+    fontSize: 14,
+    color: '#e5e7eb',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  captureArea: { paddingHorizontal: sizes.gutter, paddingVertical: 22, gap: 12 },
+  failText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fca5a5',
+    textAlign: 'center',
+  },
+  shutter: {
+    height: 54,
+    paddingHorizontal: 24,
+    borderRadius: 16,
+    backgroundColor: '#1E9886',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterText: { fontSize: 16, fontWeight: '800', color: colors.white },
+  demoBtn: {
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#4B5563',
+    backgroundColor: PANEL_DARK,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  demoBtnText: { fontSize: 13, fontWeight: '700', color: '#D1D5DB' },
+  panel: {
+    flexGrow: 1,
+    marginTop: 24,
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 24,
+    paddingBottom: 32,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    backgroundColor: colors.white,
+  },
+  okChip: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#e4f6f2',
+  },
+  okChipText: { fontSize: 13, fontWeight: '800', color: colors.tealDark },
+  panelName: {
+    marginTop: 12,
+    fontSize: 20,
+    fontWeight: '800',
+    color: colors.ink,
+  },
+  panelSchedule: { marginTop: 6, fontSize: 14, color: colors.ink4 },
+  checkBox: {
+    marginTop: 16,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.field,
+  },
+  checkTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
+  checkText: { marginTop: 6, fontSize: 13, lineHeight: 20, color: colors.ink3 },
+  confirmBtn: {
+    marginTop: 20,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: '#1E9886',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmText: { fontSize: 16, fontWeight: '800', color: colors.white },
+  modalRoot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  modalBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    paddingHorizontal: 22,
+    paddingTop: 26,
+    paddingBottom: 20,
+    alignItems: 'center',
+  },
+  modalCheckCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#E6F7F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  modalCheckText: { fontSize: 24, fontWeight: '800', color: '#0F766E' },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 8,
+  },
+  modalDesc: {
+    fontSize: 14,
+    color: '#64748B',
+    lineHeight: 20,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  modalOkBtn: {
+    alignSelf: 'stretch',
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#1E9886',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalOkText: { fontSize: 15, fontWeight: '800', color: '#FFFFFF' },
+});

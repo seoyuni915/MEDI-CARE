@@ -1,11 +1,42 @@
-/**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
- */
-
-import '@/global.css';
-
 import { Platform } from 'react-native';
+
+// Figma(MEDI-CARE 최종본) 색상 토큰
+export const colors = {
+  bgMint: '#f2fbf9',
+  ring: '#e5f5f2',
+  teal: '#2a9d8f',
+  tealDark: '#0f766e',
+  tealSoft: '#eaf8f6',
+  ink: '#1e293b',
+  ink2: '#334155',
+  ink3: '#475569',
+  ink4: '#64748b',
+  muted: '#94a3b8',
+  faint: '#cbd5e1',
+  line: '#e2e8f0',
+  field: '#f8fafc',
+  white: '#ffffff',
+  kakao: '#fee500',
+  error: '#dc2626',
+
+  // 응급수첩 (E-01-1 붉은색 계열)
+  sosBg: '#fef2f2',
+  sosHeader: '#b91c1c',
+  sosBorder: '#fecaca',
+  sosRed: '#dc2626',
+  sosDeep: '#991b1b',
+  sosText: '#450a0a',
+  sosDisabled: '#e7c3c3',
+};
+
+// 접근성: 본문 16pt 이상, 터치 영역 48dp 이상 (PRD 6)
+export const sizes = {
+  frameWidth: 402,
+  gutter: 30,
+  touch: 48,
+  inputHeight: 54,
+  radius: 14,
+};
 
 export const Colors = {
   light: {
@@ -28,13 +59,9 @@ export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
 export const Fonts = Platform.select({
   ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
     sans: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignSerif` */
     serif: 'ui-serif',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
     rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
     mono: 'ui-monospace',
   },
   default: {

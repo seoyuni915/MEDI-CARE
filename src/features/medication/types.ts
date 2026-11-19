@@ -1,0 +1,46 @@
+import type { Medication, MediLog } from '../../../types/database';
+
+// GET /api/medications — 처방약 + 가장 최근 복약 기록(부작용 메모용)
+export interface MedicationItem extends Medication {
+  start_date: string | null; // 복용 시작일 'YYYY-MM-DD' (NULL이면 제한 없음)
+  end_date: string | null; // 복용 종료일 'YYYY-MM-DD' (NULL이면 제한 없음)
+  last_log_id: number | null;
+  last_dosed_at: string | null;
+}
+
+export type DoseLog = MediLog;
+
+// 식약처 의약품개요정보(e약은요)에서 가져온 약 정보
+export interface DrugInfo {
+  item_name: string | null;
+  efcy: string | null; // 효능
+  use_method: string | null; // 사용법
+  atpn_warn: string | null; // 주의사항 경고
+  atpn: string | null; // 주의사항
+  intrc: string | null; // 상호작용 (병용금기)
+  se: string | null; // 부작용
+}
+
+export interface VerifyResult {
+  matched: boolean;
+  match_rate: number;
+  dose_token: string | null;
+}
+
+export interface OcrResult {
+  drug_name: string | null;
+}
+
+export type RegMethod = 'OCR' | 'QR' | 'MANUAL';
+
+// 일정 카드 상태 (M-01-4, M-01-11)
+export type DoseStatus = 'taken' | 'now' | 'upcoming' | 'missed';
+
+export interface ScheduleItem {
+  medication: MedicationItem;
+  status: DoseStatus;
+  log: DoseLog | null;
+}
+
+// 달력 점 (M-01-10)
+export type DayDot = 'none' | 'missed' | 'partial' | 'all';

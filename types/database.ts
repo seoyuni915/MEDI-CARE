@@ -9,6 +9,7 @@ export interface User {
   phone: string;
   login_id: string;
   password?: string; // 보안상 조회 시 제외될 수 있으므로 optional 처리
+  height_cm?: number | null; // 키(cm)
   blood_type?: string | null;
   allergy?: string | null;
   managed_disease?: string | null;
@@ -19,8 +20,23 @@ export interface User {
   widget_config?: string | null;
   points: number;
   emr_linked: boolean | number;
-  created_at: string;
+  created_at?: string;
   updated_at: string; // DATETIME
+}
+
+// 비밀번호를 제외한 공개 회원 정보 (/api/users/me, /api/home 응답)
+export type PublicUser = Omit<User, "password">;
+
+// 응급수첩 정보 (/api/users/me/emergency 응답)
+export interface EmergencyInfo {
+  name: string;
+  birth_date: string;
+  blood_type?: string | null;
+  allergy?: string | null;
+  managed_disease?: string | null;
+  guardian_name?: string | null;
+  guardian_relation?: string | null;
+  guardian_phone?: string | null;
 }
 
 // 3. 건강리포트 테이블 (inbody_reports)
@@ -28,12 +44,53 @@ export interface InbodyReport {
   report_id: number;
   user_id: number;
   health_score?: number | null;
+  height_cm?: number | null; // 측정 당시 키(cm)
   weight?: number | null; // DECIMAL(5,2)
   skeletal_muscle?: number | null; // 골격근(kg)
   body_fat?: number | null; // 체지방(kg)
+  bmi?: number | null; // 체질량지수(kg/m²)
   est_hba1c?: number | null; // 당화혈색소추정치
   monthly_adherence?: number | null; // 월간복약순응도(%)
   created_at: string; // DATETIME
+  delta_score?: number | null; // 직전 리포트 대비 점수 증감 (API 계산)
+}
+
+// 3-1. 맞춤 건강 위젯 ID 및 설정 (users.widget_config JSON)
+export type WidgetId =
+  | "blood_sugar"
+  | "blood_pressure"
+  | "water"
+  | "condition"
+  | "weight_bmi"
+  | "steps";
+
+export interface WidgetConfig {
+  active: WidgetId[];
+  target_kcal?: number;
+  water_goal?: number;
+  step_goal?: number;
+  body_prompt_seen?: boolean;
+}
+
+// 3-2. 일일 건강 위젯 기록 테이블 (health_metric_logs)
+export type HealthMetricType =
+  | "BLOOD_SUGAR"
+  | "BLOOD_PRESSURE"
+  | "WATER"
+  | "CONDITION"
+  | "WEIGHT"
+  | "STEPS";
+
+export interface HealthMetricLog {
+  metric_id: number;
+  user_id: number;
+  metric_type: HealthMetricType;
+  value_primary?: number | null;
+  value_secondary?: number | null;
+  status_label?: string | null;
+  memo?: string | null;
+  recorded_date: string; // DATE ('YYYY-MM-DD')
+  recorded_at: string; // DATETIME
 }
 
 // 4. 식단기록 테이블 (diet_logs)
@@ -77,6 +134,8 @@ export interface Medication {
   drug_name: string; // 약품명
   dose_time: string; // 복용시간 TIME ('HH:MM:SS')
   reg_method: string; // 등록방식
+  start_date?: string | null; // 복용시작일 DATE ('YYYY-MM-DD')
+  end_date?: string | null; // 복용종료일 DATE ('YYYY-MM-DD')
 }
 
 // 8. 복약이력 AR인증 테이블 (medi_logs) - 복합키 (med_log_id, medication_id)
