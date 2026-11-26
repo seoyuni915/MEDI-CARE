@@ -30,7 +30,7 @@ const app = express();
 app.use(
   cors({
     origin: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "Accept"],
   }),
 );
@@ -589,6 +589,161 @@ async function ensureHealthSchema() {
       await pool.query(
         "ALTER TABLE medications ADD COLUMN end_date DATE NULL AFTER start_date",
       );
+    }
+
+    // 실비 청구 테이블 칼럼 확인
+    const [claimCols] = await pool.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'insurance_claims'
+         AND COLUMN_NAME IN ('insurer_name', 'claim_detail', 'document_urls')`,
+    );
+    const claimColSet = new Set(claimCols.map((r) => r.COLUMN_NAME));
+    if (!claimColSet.has("insurer_name")) {
+      await pool.query(
+        "ALTER TABLE insurance_claims ADD COLUMN insurer_name VARCHAR(50) NULL AFTER facility_name",
+      );
+    }
+    if (!claimColSet.has("claim_detail")) {
+      await pool.query(
+        "ALTER TABLE insurance_claims ADD COLUMN claim_detail VARCHAR(200) NULL AFTER claim_amount",
+      );
+    }
+    if (!claimColSet.has("document_urls")) {
+      await pool.query(
+        "ALTER TABLE insurance_claims ADD COLUMN document_urls JSON NULL AFTER supplement_reason",
+      );
+    }
+
+    // 보험 탭 테이블 자동 생성
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS user_insurances (
+        insurance_id    BIGINT AUTO_INCREMENT PRIMARY KEY,
+        user_id         BIGINT       NOT NULL,
+        insurer_name    VARCHAR(50)  NOT NULL,
+        product_name    VARCHAR(100) NOT NULL,
+        coverages       JSON         NULL,
+        monthly_premium INT          NOT NULL DEFAULT 0,
+        is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+        created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_user_insurances_user (user_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS health_checkups (
+        checkup_id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+        user_id             BIGINT       NOT NULL,
+        checkup_date        DATE         NULL,
+        blood_pressure      VARCHAR(20)  NULL,
+        fasting_blood_sugar INT          NULL,
+        total_cholesterol   INT          NULL,
+        ast_alt             VARCHAR(20)  NULL,
+        bmi                 FLOAT        NULL,
+        overall_opinion     VARCHAR(50)  NULL,
+        risk_factors        JSON         NULL,
+        created_at          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_health_checkups_user (user_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS insurance_products (
+        product_id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+        insurer_name         VARCHAR(50)  NOT NULL,
+        product_name         VARCHAR(150) NOT NULL,
+        category             VARCHAR(30)  NOT NULL,
+        base_monthly_premium INT          NOT NULL,
+        coverages            JSON         NULL,
+        target_tags          JSON         NULL,
+        summary              VARCHAR(255) NULL,
+        discount_benefits    JSON         NULL,
+        curation_tag         VARCHAR(100) NULL,
+        external_url         VARCHAR(255) NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    // ai_diagnoses 칼럼 확인
+    const [diagCols] = await pool.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_diagnoses'
+         AND COLUMN_NAME IN ('adequate_coverage_items', 'recommended_products_json', 'health_data_consented')`,
+    );
+    const diagColSet = new Set(diagCols.map((r) => r.COLUMN_NAME));
+    if (!diagColSet.has("adequate_coverage_items")) {
+      await pool.query(
+        "ALTER TABLE ai_diagnoses ADD COLUMN adequate_coverage_items TEXT NULL AFTER coverage_gap_items",
+      );
+    }
+    if (!diagColSet.has("recommended_products_json")) {
+      await pool.query(
+        "ALTER TABLE ai_diagnoses ADD COLUMN recommended_products_json TEXT NULL AFTER analysis_basis",
+      );
+    }
+    if (!diagColSet.has("health_data_consented")) {
+      await pool.query(
+        "ALTER TABLE ai_diagnoses ADD COLUMN health_data_consented BOOLEAN NOT NULL DEFAULT TRUE AFTER recommended_products_json",
+      );
+    }
+
+    // 추천 상품 마스터 12종 자동 시드 (비어 있을 때만)
+    const [prodCount] = await pool.query(
+      "SELECT COUNT(*) AS cnt FROM insurance_products",
+    );
+    if (Number(prodCount[0]?.cnt || 0) === 0) {
+      await pool.query(`
+        INSERT INTO insurance_products
+          (insurer_name, product_name, category, base_monthly_premium, coverages, target_tags, summary, discount_benefits, curation_tag, external_url)
+        VALUES
+        ('삼성화재', '간편심사 3.2.5 뇌·심장 보장 플랜 (가상 추천 플랜)', '3대진단비', 29400,
+         '["뇌혈관질환진단비","허혈성심장질환진단비","질병수술비"]', '["유병력자","혈당/혈압주의","심뇌혈관공백"]',
+         '당뇨·고혈압 약 복용 중에도 간편 심사로 뇌혈관·허혈성심장 진단비를 보강하는 플랜', '["건강관리 우대 최대 10% 할인","다이렉트 가입 할인"]',
+         '심뇌혈관 진단비 공백 보완', 'https://direct.samsungfire.com'),
+        ('현대해상', '실속 심뇌혈관 단독 케어 플랜 (가상 추천 플랜)', '3대진단비', 17900,
+         '["뇌혈관질환진단비","허혈성심장질환진단비"]', '["보험료절감","심뇌혈관공백"]',
+         '불필요한 입원일당 없이 뇌·심장 진단비만 단독으로 구성해 보험료를 낮춘 플랜', '["다이렉트 가입 할인"]',
+         '절감액 안에서 심뇌혈관 보강', 'https://direct.hi.co.kr'),
+        ('KB손해보험', '시니어 만성질환 합병증 안심 플랜 (가상 추천 플랜)', '종합건강', 21500,
+         '["뇌혈관질환진단비","허혈성심장질환진단비","질병수술비"]', '["당뇨합병증","혈당/혈압주의","유병력자"]',
+         '혈관 질환과 당뇨 망막·신장 합병증 수술까지 보장하는 만성질환 특화 플랜', '["건강체 우대 할인","복약 관리 우대 할인"]',
+         '당뇨 합병증 특화', 'https://direct.kbinsure.co.kr'),
+        ('메리츠화재', '간편심사 3.5.5 질병수술비 집중 플랜 (가상 추천 플랜)', '수술/입원특화', 21000,
+         '["질병수술비","상해수술비"]', '["수술비공백","유병력자"]',
+         '최근 5년 병력이 있어도 간편 심사로 질병·상해 수술비를 집중 보장하는 플랜', '["건강관리 우대 최대 10% 할인"]',
+         '질병 수술비 공백 해결', 'https://store.meritzfire.com'),
+        ('한화손해보험', '실버 간병·입원 안심 플랜 (가상 추천 플랜)', '수술/입원특화', 27000,
+         '["간병인지원","노인성질환(치매)진단비"]', '["간병공백","고령"]',
+         '입원 시 간병인 지원과 노인성 질환 진단비를 함께 준비하는 60대 맞춤 플랜', '["비흡연·정상혈압 우대 할인"]',
+         '노후 간병 대비', 'https://www.hwgeneralins.com'),
+        ('흥국화재', '유병력자 실손의료비 전환 플랜 (가상 추천 플랜)', '실손보험', 23000,
+         '["실손의료비"]', '["실손미가입","유병력자"]',
+         '만성질환 약을 복용 중이어도 가입을 검토할 수 있는 유병력자용 실손의료비 플랜', '["다이렉트 가입 할인"]',
+         '실손의료비 공백 보완', 'https://www.heungkukfire.co.kr'),
+        ('DB손해보험', '노후 실손 보완 플랜 (가상 추천 플랜)', '실손보험', 19500,
+         '["실손의료비"]', '["실손미가입","보험료절감"]',
+         '노후 실손으로 전환해 보험료 부담을 낮추고 기본 의료비를 유지하는 플랜', '["건강관리 우대 할인"]',
+         '실손 보험료 절감 전환', NULL),
+        ('농협손해보험', '시니어 치매·노인성질환 보장 플랜 (가상 추천 플랜)', '종합건강', 29000,
+         '["노인성질환(치매)진단비","간병인지원"]', '["노인성질환공백","고령"]',
+         '치매 등 노인성 질환 진단과 간병 비용을 함께 대비하는 플랜', '["건강체 우대 할인"]',
+         '노인성 질환 대비', NULL),
+        ('삼성화재', '시니어 3대질환·수술비 종합 플랜 (가상 추천 플랜)', '종합건강', 38000,
+         '["암진단비","뇌혈관질환진단비","허혈성심장질환진단비","질병수술비"]', '["심뇌혈관공백","수술비공백","고령"]',
+         '암·뇌·심장 3대 질환 진단비와 질병 수술비를 한 번에 보강하는 종합 플랜', '["건강관리 우대 최대 10% 할인","다이렉트 가입 할인"]',
+         '3대 질환·수술비 한 번에 보강', 'https://direct.samsungfire.com'),
+        ('현대해상', '간편심사 암·수술비 플랜 (가상 추천 플랜)', '3대진단비', 26000,
+         '["암진단비","질병수술비"]', '["유병력자","암진단비공백"]',
+         '간편 심사로 암 진단비와 질병 수술비를 함께 준비하는 플랜', '["다이렉트 가입 할인"]',
+         '암 진단비·수술비 보강', 'https://direct.hi.co.kr'),
+        ('KB손해보험', '실버 상해 수술·골절 보장 플랜 (가상 추천 플랜)', '수술/입원특화', 15000,
+         '["상해수술비"]', '["고령","낙상주의"]',
+         '낙상·골절 등 상해 수술비를 저렴하게 보장하는 시니어 플랜', '["건강체 우대 할인"]',
+         '일상 상해·골절 보강', 'https://direct.kbinsure.co.kr'),
+        ('메리츠화재', '중복 특약 정리형 실속 종합 플랜 (가상 추천 플랜)', '종합건강', 34000,
+         '["뇌혈관질환진단비","허혈성심장질환진단비","질병수술비","질병입원일당"]', '["보험료절감","중복정리"]',
+         '중복된 입원일당을 하나로 정리하고 심뇌혈관·수술비를 담은 실속 종합 플랜', '["건강관리 우대 최대 10% 할인"]',
+         '중복 특약 정리·보험료 절감', 'https://store.meritzfire.com')
+      `);
     }
   } catch (err) {
     console.warn("건강 탭 스키마 자동 확인 경고:", err.code || err.message);
@@ -1560,6 +1715,22 @@ app.use(
     pool,
     requireAuth,
     jwtSecret: JWT_SECRET,
+  }),
+);
+
+// ───────────────────── 실비 청구 (C-01 ~ C-02) ─────────────────────
+app.use(
+  require("./routes/claims")({
+    pool,
+    requireAuth,
+  }),
+);
+
+// ───────────────────── 보험 진단 · 맞춤 상품 (I-01 ~ I-02) ─────────────────────
+app.use(
+  require("./routes/insurance")({
+    pool,
+    requireAuth,
   }),
 );
 

@@ -20,7 +20,11 @@ function RootNavigator() {
       group === 'health-report' ||
       group === 'medication-add' ||
       group === 'medication-scan' ||
-      group === 'medication-memo';
+      group === 'medication-memo' ||
+      group === 'claim-supplement' ||
+      group === 'insurance-my' ||
+      group === 'insurance-my-edit' ||
+      group === 'insurance-checkup';
 
     if (status === 'signedIn' && inAuth) router.replace('/home');
     if (status === 'signedOut' && inApp) router.replace('/landing');
@@ -38,6 +42,10 @@ function RootNavigator() {
       <Stack.Screen name="medication-add" />
       <Stack.Screen name="medication-scan" />
       <Stack.Screen name="medication-memo" />
+      <Stack.Screen name="claim-supplement" />
+      <Stack.Screen name="insurance-my" />
+      <Stack.Screen name="insurance-my-edit" />
+      <Stack.Screen name="insurance-checkup" />
     </Stack>
   );
 }

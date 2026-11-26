@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Tabs } from 'expo-router';
+import { Tabs, router } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sizes } from '@/constants/theme';
@@ -10,24 +10,25 @@ interface CustomTabBarProps {
     index: number;
     routes: { key: string; name: string }[];
   };
-  navigation: {
+  emitter?: {
     emit: (event: {
       type: 'tabPress';
       target: string;
       canPreventDefault: boolean;
     }) => { defaultPrevented: boolean };
-    navigate: (name: string) => void;
   };
+  navigateToTab?: (routeKey: string) => void;
 }
 
 type TabKey = 'home' | 'health' | 'medication' | 'claim' | 'insurance';
+type TabHref = '/home' | '/health' | '/medication' | '/claim' | '/insurance';
 
-const TAB_ITEMS: { key: TabKey; label: string }[] = [
-  { key: 'home', label: '홈' },
-  { key: 'health', label: '건강' },
-  { key: 'medication', label: '복약' },
-  { key: 'claim', label: '실비' },
-  { key: 'insurance', label: '보험' },
+const TAB_ITEMS: { key: TabKey; label: string; href: TabHref }[] = [
+  { key: 'home', label: '홈', href: '/home' },
+  { key: 'health', label: '건강', href: '/health' },
+  { key: 'medication', label: '복약', href: '/medication' },
+  { key: 'claim', label: '실비', href: '/claim' },
+  { key: 'insurance', label: '보험', href: '/insurance' },
 ];
 
 function makeTabIconSvg(key: TabKey, color: string) {
@@ -47,7 +48,7 @@ function makeTabIconSvg(key: TabKey, color: string) {
   return `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
 }
 
-function CustomBottomTabBar({ state, navigation }: CustomTabBarProps) {
+function CustomBottomTabBar({ state, emitter, navigateToTab }: CustomTabBarProps) {
   const insets = useSafeAreaInsets();
   const currentRoute = state.routes[state.index]?.name;
 
@@ -66,19 +67,23 @@ function CustomBottomTabBar({ state, navigation }: CustomTabBarProps) {
       <View style={styles.inner}>
         {TAB_ITEMS.map((item) => {
           const route = state.routes.find((r) => r.name === item.key);
-          if (!route) return null;
           const isFocused = currentRoute === item.key;
           const color = isFocused ? '#14806C' : '#94A3B8';
 
           const onPress = () => {
-            const event = navigation.emit({
-              type: 'tabPress',
-              target: route.key,
-              canPreventDefault: true,
-            });
-            if (!isFocused && !event.defaultPrevented) {
-              navigation.navigate(route.name);
+            if (isFocused) return;
+            if (route && emitter && navigateToTab) {
+              const event = emitter.emit({
+                type: 'tabPress',
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!event.defaultPrevented) {
+                navigateToTab(route.key);
+              }
+              return;
             }
+            router.navigate(item.href);
           };
 
           return (

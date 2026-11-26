@@ -52,7 +52,7 @@ export const setUnauthorizedHandler = (handler: (() => void) | null) => {
 };
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string | null; // 지정 시 저장된 토큰 대신 사용 (가입용 일회성 토큰 등)
   auth?: boolean; // 저장된 로그인 토큰을 붙일지

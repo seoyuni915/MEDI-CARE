@@ -44,3 +44,4 @@ example
 
 node_modules/
 .env
+server/uploads/
