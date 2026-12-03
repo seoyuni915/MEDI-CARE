@@ -23,11 +23,26 @@ const ICONS = {
   shield: require('@/assets/images/icon-shield.png'),
 };
 
+export interface HomeTodaySummary {
+  date: string;
+  meds_total: number;
+  meds_taken: number;
+  diets_count: number;
+  total_kcal: number;
+  target_kcal: number;
+  next_med: {
+    medication_id: number;
+    drug_name: string;
+    dose_time: string;
+  } | null;
+}
+
 export interface HomeData {
   user: PublicUser;
   latestReport: InbodyReport | null;
   medications: Medication[];
   latestDiagnosis: AiDiagnosis | null;
+  todaySummary?: HomeTodaySummary;
 }
 
 export default function Home() {
@@ -54,13 +69,39 @@ export default function Home() {
     }, [load]),
   );
 
-  const userName = data?.user?.name || '김영희';
-  const points = data?.user?.points ?? 1250;
+  const userName = data?.user?.name || '회원';
+  const points = data?.user?.points ?? 0;
   const formattedPoints = points.toLocaleString();
 
-  const firstMed = data?.medications?.[0];
-  const nextTime = firstMed?.dose_time ? firstMed.dose_time.slice(0, 5) : '12:30';
-  const nextDrug = firstMed?.drug_name || '당뇨약 1정';
+  const summary = data?.todaySummary;
+  const medsTotal = summary?.meds_total ?? 0;
+  const medsTaken = summary?.meds_taken ?? 0;
+  const dietsCount = summary?.diets_count ?? 0;
+  const totalKcal = summary?.total_kcal ?? 0;
+  const targetKcal = summary?.target_kcal ?? 1800;
+  const nextMed = summary?.next_med ?? null;
+
+  // 오늘의 건강·복약 진행률 계산 (복약 일정들 + 오늘 식단 기록 1건 기준)
+  const totalTasks = medsTotal + 1;
+  const doneTasks = medsTaken + (dietsCount > 0 ? 1 : 0);
+  const progressPct =
+    totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : 0;
+
+  const summaryHeadline =
+    medsTotal === 0 && dietsCount === 0
+      ? '오늘의 첫 건강 · 복약 기록을 시작해 보세요'
+      : medsTotal > 0 && medsTaken >= medsTotal && dietsCount > 0
+        ? '오늘 예정된 복약과 식단 기록을 모두 마쳤어요!'
+        : `오늘 복약 ${medsTaken}/${medsTotal}회 · 식단 ${dietsCount}끼 기록`;
+
+  const summarySubText = nextMed
+    ? `다음 복약 ${nextMed.dose_time} · ${nextMed.drug_name}`
+    : medsTotal > 0
+      ? `오늘 복약 완료 · 섭취 ${totalKcal.toLocaleString()} / ${targetKcal.toLocaleString()} kcal`
+      : `섭취 ${totalKcal.toLocaleString()} / 목표 ${targetKcal.toLocaleString()} kcal · 복약 일정을 등록해 보세요`;
+
+  const allMedsDone = medsTotal > 0 && medsTaken >= medsTotal;
+  const dietDone = dietsCount > 0;
 
   return (
     <Screen background="#FFFFFF">
@@ -119,22 +160,22 @@ export default function Home() {
           <View style={styles.summaryTopRow}>
             <Text style={styles.summaryLabel}>오늘의 건강·복약 요약</Text>
             <View style={styles.summaryBadge}>
-              <Text style={styles.summaryBadgeText}>2 / 3 완료</Text>
+              <Text style={styles.summaryBadgeText}>
+                {doneTasks} / {totalTasks} 완료
+              </Text>
             </View>
           </View>
 
-          <Text style={styles.summaryTitle}>
-            오전 약 복용 · 아침 식단 기록 완료
-          </Text>
+          <Text style={styles.summaryTitle}>{summaryHeadline}</Text>
 
           {/* 진행률 바 */}
           <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: '66%' }]} />
+            <View
+              style={[styles.progressFill, { width: `${progressPct}%` }]}
+            />
           </View>
 
-          <Text style={styles.summaryNextAlert}>
-            다음 알림 {nextTime} · {nextDrug} 및 점심 칼로리 체크
-          </Text>
+          <Text style={styles.summaryNextAlert}>{summarySubText}</Text>
         </View>
 
         {/* 핵심 메뉴 바로가기 (2x2 그리드) */}
@@ -221,10 +262,28 @@ export default function Home() {
           <TouchableOpacity
             style={styles.missionItem}
             activeOpacity={0.8}
-            onPress={() => router.push('/medication')}
+            onPress={() =>
+              router.push(medsTotal === 0 ? '/medication-add' : '/medication')
+            }
           >
-            <Text style={styles.missionItemText}>오전 복약 완료 (달성)</Text>
-            <Text style={styles.missionDoneText}>+10P 적립됨</Text>
+            <Text style={styles.missionItemText} numberOfLines={1}>
+              {allMedsDone
+                ? `오늘 복약 완료 (${medsTaken}/${medsTotal}회 달성)`
+                : nextMed
+                  ? `복약 인증 · ${nextMed.drug_name}`
+                  : '복용할 처방약 등록하고 알림 받기'}
+            </Text>
+            <Text
+              style={
+                allMedsDone ? styles.missionDoneText : styles.missionActionText
+              }
+            >
+              {allMedsDone
+                ? '+20P 적립됨'
+                : medsTotal > 0
+                  ? '+20P 받기'
+                  : '약 등록 ›'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -232,10 +291,18 @@ export default function Home() {
             activeOpacity={0.8}
             onPress={() => router.push('/health')}
           >
-            <Text style={styles.missionItemText}>
-              점심 식단 · 칼로리 기록하기
+            <Text style={styles.missionItemText} numberOfLines={1}>
+              {dietDone
+                ? `오늘 식단 기록 완료 (${dietsCount}끼 · ${totalKcal.toLocaleString()}kcal)`
+                : '오늘 식단 · 칼로리 기록하기'}
             </Text>
-            <Text style={styles.missionActionText}>+10P 받기</Text>
+            <Text
+              style={
+                dietDone ? styles.missionDoneText : styles.missionActionText
+              }
+            >
+              {dietDone ? '+5P 적립됨' : '+5P 받기'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -489,6 +556,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   missionItemText: {
+    flex: 1,
+    marginRight: 8,
     fontSize: 13,
     fontWeight: '700',
     color: '#0F172A',

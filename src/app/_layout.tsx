@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { DialogHost } from '@/components/DialogHost';
 
 // 네비게이션 가드: 토큰 없으면 (auth)로, 있으면 (tabs)로 (PRD 5.3)
 function RootNavigator() {
@@ -59,6 +60,7 @@ export default function RootLayout() {
     <AuthProvider>
       <StatusBar style="dark" />
       <RootNavigator />
+      <DialogHost />
     </AuthProvider>
   );
 }

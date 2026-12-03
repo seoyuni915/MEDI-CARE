@@ -41,8 +41,28 @@ export function formatBloodType(v: string): string {
   return `Rh${m[2]} ${m[1]}형`;
 }
 
-// 웹(window.confirm)과 모바일(Alert) 공통 확인 창
+export interface DialogRequest {
+  kind: 'alert' | 'confirm';
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+  resolve: (confirmed: boolean) => void;
+}
+
+type DialogHandler = (req: DialogRequest) => void;
+let dialogHandler: DialogHandler | null = null;
+
+export function registerDialogHandler(handler: DialogHandler | null) {
+  dialogHandler = handler;
+}
+
+// 앱 전역 커스텀 모달 우선, 미마운트 시에만 기본 Alert 폴백
 export function confirmDialog(title: string, message: string, confirmLabel = '확인'): Promise<boolean> {
+  if (dialogHandler) {
+    return new Promise((resolve) => {
+      dialogHandler!({ kind: 'confirm', title, message, confirmLabel, resolve });
+    });
+  }
   if (Platform.OS === 'web') {
     return Promise.resolve(globalThis.confirm?.(`${title}\n\n${message}`) ?? true);
   }
@@ -54,8 +74,12 @@ export function confirmDialog(title: string, message: string, confirmLabel = '�
   });
 }
 
-// 웹(window.alert)과 모바일(Alert) 공통 안내 창
+// 앱 전역 커스텀 모달 우선, 미마운트 시에만 기본 Alert 폴백
 export function notify(title: string, message?: string) {
+  if (dialogHandler) {
+    dialogHandler({ kind: 'alert', title, message, confirmLabel: '확인', resolve: () => {} });
+    return;
+  }
   if (Platform.OS === 'web') {
     globalThis.alert?.(message ? `${title}\n\n${message}` : title);
     return;

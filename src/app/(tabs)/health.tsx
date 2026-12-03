@@ -533,9 +533,15 @@ export default function HealthScreen() {
         </View>
 
         <View style={styles.headerRight}>
-          <View style={styles.pointPill}>
+          <TouchableOpacity
+            style={styles.pointPill}
+            activeOpacity={0.8}
+            onPress={() => router.push('/rewards?tab=history')}
+            accessibilityRole="button"
+            accessibilityLabel="보유 포인트 내역 보기"
+          >
             <Text style={styles.pointPillText}>{points.toLocaleString()}P</Text>
-          </View>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.myButton}
             activeOpacity={0.8}

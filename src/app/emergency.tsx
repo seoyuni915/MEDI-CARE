@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Linking from 'expo-linking';
 import type { EmergencyInfo } from '../../types/database';
 import { BackHeader, Screen } from '@/components/ui';
@@ -35,9 +35,11 @@ export default function Emergency() {
     }
   }, []);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   const handleBack = () => {
     if (router.canGoBack()) router.back();
@@ -137,9 +139,18 @@ export default function Emergency() {
           <Text style={[styles.callText, !hasGuardian && styles.callTextOff]}>📞 보호자에게 전화</Text>
         </Pressable>
         {!hasGuardian && info ? (
-          <Text style={styles.guide}>
-            보호자 등록이 필요합니다. 마이페이지의 프로필 수정에서 보호자를 등록해 주세요.
-          </Text>
+          <View style={styles.guideBox}>
+            <Text style={styles.guide}>
+              보호자 등록이 필요합니다. 응급 시 바로 연락할 보호자를 등록해 주세요.
+            </Text>
+            <Pressable
+              onPress={() => router.push('/profile-edit')}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.editLinkBtn, pressed && { opacity: 0.85 }]}
+            >
+              <Text style={styles.editLinkText}>보호자 · 의료정보 등록하러 가기 ›</Text>
+            </Pressable>
+          </View>
         ) : null}
 
         {/* E-01-4 119 전화 (항상 활성) */}
@@ -151,6 +162,16 @@ export default function Emergency() {
         >
           <Text style={styles.callText}>🚑 119 전화</Text>
         </Pressable>
+
+        {info ? (
+          <Pressable
+            onPress={() => router.push('/profile-edit')}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.secondaryEditBtn, pressed && { opacity: 0.85 }]}
+          >
+            <Text style={styles.secondaryEditText}>🩺 응급 의료정보 · 보호자 수정하기</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </Screen>
   );
@@ -196,5 +217,28 @@ const styles = StyleSheet.create({
   call119: { backgroundColor: colors.sosDeep },
   callText: { fontSize: 20, fontWeight: '700', color: colors.white },
   callTextOff: { color: colors.sosDeep },
-  guide: { marginTop: 8, fontSize: 18, lineHeight: 24, fontWeight: '600', color: colors.sosDeep },
+  guideBox: { marginTop: 10, gap: 10 },
+  guide: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.sosDeep },
+  editLinkBtn: {
+    minHeight: sizes.touch,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: colors.sosRed,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  editLinkText: { fontSize: 16, fontWeight: '800', color: colors.sosRed },
+  secondaryEditBtn: {
+    marginTop: 14,
+    minHeight: sizes.touch,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.sosBorder,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryEditText: { fontSize: 16, fontWeight: '700', color: colors.sosText },
 });

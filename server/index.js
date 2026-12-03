@@ -14,13 +14,17 @@ const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || "medicare-jwt-secret-key-2026";
 const DEV_VERIFY_CODE = process.env.DEV_VERIFY_CODE || "123456";
 
+if (!process.env.DB_HOST || !process.env.DB_USER || !process.env.DB_PASSWORD) {
+  console.warn(
+    "⚠️ server/.env에 DB_HOST, DB_USER, DB_PASSWORD 환경변수를 설정해 주세요.",
+  );
+}
+
 const pool = mysql.createPool({
-  host:
-    process.env.DB_HOST ||
-    "medicare.cdsi00om0dpl.ap-southeast-2.rds.amazonaws.com",
+  host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT) || 3306,
-  user: process.env.DB_USER || "ctrlz",
-  password: process.env.DB_PASSWORD || "!medicare4",
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME || "medicare",
   charset: "utf8mb4",
   dateStrings: true, // DATE/DATETIME을 문자열 그대로 받아 시간대 밀림 방지
@@ -559,7 +563,7 @@ app.put("/api/users/me/profile", requireAuth, async (req, res, next) => {
   }
 });
 
-// 홈 — GET /api/home (ID는 토큰에서 추출)
+// 홈 — GET /api/home (ID는 토큰에서 추출, 오늘 복약·식단 실데이터 요약 포함)
 app.get("/api/home", requireAuth, async (req, res, next) => {
   try {
     const userId = req.userId;
@@ -569,6 +573,7 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
     );
     if (users.length === 0) return fail(res, 401, "사용자를 찾을 수 없습니다.");
 
+    const today = kstToday();
     const [reports] = await pool.query(
       "SELECT * FROM inbody_reports WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
       [userId],
@@ -581,12 +586,70 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
       "SELECT * FROM ai_diagnoses WHERE user_id = ? ORDER BY diagnosed_at DESC LIMIT 1",
       [userId],
     );
+    const [todayDoseLogs] = await pool.query(
+      `SELECT l.medication_id
+         FROM medi_logs l
+         JOIN medications m ON m.medication_id = l.medication_id
+        WHERE m.user_id = ? AND DATE(l.dosed_at) = ?`,
+      [userId, today],
+    );
+    const [todayDiets] = await pool.query(
+      `SELECT diet_id, meal_type, menu_summary, intake_kcal
+         FROM diet_logs
+        WHERE user_id = ? AND DATE(recorded_at) = ?
+        ORDER BY recorded_at ASC`,
+      [userId, today],
+    );
+
+    const activeTodayMeds = medications.filter((m) => {
+      const s = m.start_date ? String(m.start_date).slice(0, 10) : null;
+      const e = m.end_date ? String(m.end_date).slice(0, 10) : null;
+      return (!s || s <= today) && (!e || e >= today);
+    });
+    const takenIdSet = new Set(todayDoseLogs.map((r) => Number(r.medication_id)));
+    const medsTakenCount = activeTodayMeds.filter((m) =>
+      takenIdSet.has(Number(m.medication_id)),
+    ).length;
+
+    const kstNowObj = new Date(Date.now() + 9 * 60 * 60 * 1000);
+    const nowHHMM = `${String(kstNowObj.getUTCHours()).padStart(2, "0")}:${String(
+      kstNowObj.getUTCMinutes(),
+    ).padStart(2, "0")}`;
+
+    const pendingMeds = activeTodayMeds.filter(
+      (m) => !takenIdSet.has(Number(m.medication_id)),
+    );
+    const nextMed =
+      pendingMeds.find((m) => String(m.dose_time || "").slice(0, 5) >= nowHHMM) ||
+      pendingMeds[0] ||
+      null;
+
+    const totalKcal = todayDiets.reduce(
+      (sum, d) => sum + (Number(d.intake_kcal) || 0),
+      0,
+    );
+    const widgetConfig = parseWidgetConfig(users[0]?.widget_config);
 
     return ok(res, {
       user: users[0],
       latestReport: reports[0] || null,
       medications,
       latestDiagnosis: diagnoses[0] || null,
+      todaySummary: {
+        date: today,
+        meds_total: activeTodayMeds.length,
+        meds_taken: medsTakenCount,
+        diets_count: todayDiets.length,
+        total_kcal: totalKcal,
+        target_kcal: widgetConfig.target_kcal,
+        next_med: nextMed
+          ? {
+              medication_id: nextMed.medication_id,
+              drug_name: nextMed.drug_name,
+              dose_time: String(nextMed.dose_time || "").slice(0, 5),
+            }
+          : null,
+      },
     });
   } catch (err) {
     return next(err);

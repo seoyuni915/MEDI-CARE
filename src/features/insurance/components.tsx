@@ -13,9 +13,14 @@ export function InsHeader({ title, sub, points }: { title: string; sub: string; 
         <Text style={s.sub}>{sub}</Text>
       </View>
       <View style={s.headRight}>
-        <View style={s.points}>
+        <Pressable
+          onPress={() => router.push('/rewards?tab=history')}
+          accessibilityRole="button"
+          accessibilityLabel="보유 포인트 내역 보기"
+          style={s.points}
+        >
           <Text style={s.pointsText}>{points === null ? '-' : points.toLocaleString()}P</Text>
-        </View>
+        </Pressable>
         <Pressable
           onPress={() => router.push('/mypage')}
           accessibilityRole="button"
