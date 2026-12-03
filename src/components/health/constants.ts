@@ -112,9 +112,36 @@ export interface BarEval {
   percent: number; // 0~100 (표준이하 0~34%, 표준 34~68%, 표준이상 68~100%)
 }
 
-export function getStandardWeight(heightCm = 165): number {
+export function getStandardWeight(
+  heightCm = 165,
+  gender?: 'M' | 'F' | null,
+): number {
   const h = (heightCm >= 100 && heightCm <= 250 ? heightCm : 165) / 100;
-  return h * h * 21.5;
+  const bmiFactor = gender === 'M' ? 22 : gender === 'F' ? 21 : 21.5;
+  return h * h * bmiFactor;
+}
+
+// Mifflin-St Jeor 기반 하루 권장 섭취 칼로리 (성별 · 만 나이 · 키 · 체중 반영, 50kcal 반올림)
+export function computeRecommendedKcal({
+  heightCm,
+  weight,
+  age,
+  gender,
+}: {
+  heightCm: number;
+  weight?: number | null;
+  age?: number | null;
+  gender?: 'M' | 'F' | null;
+}): number {
+  const stdWeight = getStandardWeight(heightCm, gender);
+  const w = weight && weight >= 20 && weight <= 300 ? weight : stdWeight;
+  const effectiveAge =
+    age !== null && age !== undefined && age >= 0 && age <= 130 ? age : 60;
+  const sexOffset = gender === 'M' ? 5 : gender === 'F' ? -161 : -78;
+  const bmr = 10 * w + 6.25 * heightCm - 5 * effectiveAge + sexOffset;
+  const tdee = bmr * 1.375; // 시니어·성인 가벼운 일상 활동 계수
+  const rounded = Math.round(tdee / 50) * 50;
+  return Math.max(1100, Math.min(4000, rounded));
 }
 
 function ratioToBarPercent(ratio: number, low: number, high: number): number {

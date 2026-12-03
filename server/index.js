@@ -49,6 +49,37 @@ const ACCESS_TOKEN_TTL = "30d"; // 로그인 유지 기준 (오픈 이슈 4)
 const SIGNUP_TOKEN_TTL = "10m";
 
 const BLOOD_TYPES = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-", "모름"];
+const GENDERS = ["M", "F"];
+
+function calcManAge(birthDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(birthDate ?? ""));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const now = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  let age = now.getUTCFullYear() - y;
+  if (
+    now.getUTCMonth() + 1 < mo ||
+    (now.getUTCMonth() + 1 === mo && now.getUTCDate() < d)
+  ) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 130 ? age : null;
+}
+
+// Mifflin-St Jeor 기반 하루 권장 칼로리 (성별 · 만 나이 · 키 · 체중 반영, 50kcal 반올림)
+function computeRecommendedKcal({ heightCm, weight, birthDate, gender }) {
+  const h = Number(heightCm);
+  const hM = h / 100;
+  const bmiFactor = gender === "M" ? 22 : gender === "F" ? 21 : 21.5;
+  const stdWeight = hM * hM * bmiFactor;
+  const w = Number.isFinite(Number(weight)) && Number(weight) >= 20 ? Number(weight) : stdWeight;
+  const age = calcManAge(birthDate) ?? 60;
+  const sexOffset = gender === "M" ? 5 : gender === "F" ? -161 : -78;
+  const bmr = 10 * w + 6.25 * h - 5 * age + sexOffset;
+  const tdee = bmr * 1.375; // 시니어·성인 가벼운 일상 활동 계수
+  const rounded = Math.round(tdee / 50) * 50;
+  return Math.max(1100, Math.min(4000, rounded));
+}
 
 const digitsOnly = (v) => String(v ?? "").replace(/\D/g, "");
 const isPhone = (v) => /^\d{10,11}$/.test(v);
@@ -231,6 +262,7 @@ app.post("/api/auth/signup", async (req, res, next) => {
   const b = req.body || {};
   const name = trimOrNull(b.name);
   const birthDate = trimOrNull(b.birth_date);
+  const gender = trimOrNull(b.gender);
   const heightCm =
     b.height_cm !== undefined && b.height_cm !== null && b.height_cm !== ""
       ? Number(b.height_cm)
@@ -249,6 +281,8 @@ app.post("/api/auth/signup", async (req, res, next) => {
   if (!name || name.length > 50) errors.name = "이름을 1~50자로 입력해 주세요.";
   if (!isValidBirthDate(birthDate))
     errors.birth_date = "생년월일을 YYYY-MM-DD 형식으로 입력해 주세요.";
+  if (!gender || !GENDERS.includes(gender))
+    errors.gender = "성별을 선택해 주세요.";
   if (heightCm !== null && (!Number.isFinite(heightCm) || heightCm < 100 || heightCm > 250))
     errors.height_cm = "키는 100~250 cm 사이로 입력해 주세요.";
   if (!isPhone(phone))
@@ -287,12 +321,13 @@ app.post("/api/auth/signup", async (req, res, next) => {
     const hash = await bcrypt.hash(password, 10);
     const [result] = await pool.query(
       `INSERT INTO users
-        (name, birth_date, height_cm, phone, login_id, password, blood_type, allergy, managed_disease,
+        (name, birth_date, gender, height_cm, phone, login_id, password, blood_type, allergy, managed_disease,
          guardian_name, guardian_relation, guardian_phone, guardian_alert_yn, points, emr_linked)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, FALSE)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, FALSE)`,
       [
         name,
         birthDate,
+        gender,
         heightCm ? Number(heightCm.toFixed(1)) : null,
         phone,
         loginId,
@@ -376,7 +411,7 @@ app.post("/api/auth/login", async (req, res, next) => {
 
 // ───────────────────── 사용자 (JWT 필수) ─────────────────────
 
-const USER_PUBLIC_COLUMNS = `user_id, name, birth_date, height_cm, phone, login_id, blood_type, allergy, managed_disease,
+const USER_PUBLIC_COLUMNS = `user_id, name, birth_date, gender, height_cm, phone, login_id, blood_type, allergy, managed_disease,
   guardian_name, guardian_relation, guardian_phone, guardian_alert_yn, widget_config, points, emr_linked, updated_at`;
 
 // 내 정보 (비밀번호 제외)
@@ -423,6 +458,15 @@ app.put("/api/users/me/profile", requireAuth, async (req, res, next) => {
       }
       updates.push("name = ?");
       params.push(name);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "gender")) {
+      const g = trimOrNull(body.gender);
+      if (g && !GENDERS.includes(g)) {
+        return fail(res, 400, "성별은 남성(M) 또는 여성(F) 중 선택해 주세요.");
+      }
+      updates.push("gender = ?");
+      params.push(g);
     }
 
     if (Object.prototype.hasOwnProperty.call(body, "blood_type")) {
@@ -676,6 +720,16 @@ async function ensureHealthSchema() {
     if (userHeightCols.length === 0) {
       await pool.query(
         "ALTER TABLE users ADD COLUMN height_cm DECIMAL(5,1) NULL AFTER birth_date",
+      );
+    }
+
+    const [userGenderCols] = await pool.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'gender'`,
+    );
+    if (userGenderCols.length === 0) {
+      await pool.query(
+        "ALTER TABLE users ADD COLUMN gender VARCHAR(10) NULL AFTER birth_date",
       );
     }
 
@@ -1527,11 +1581,6 @@ app.put("/api/users/me/body-profile", requireAuth, async (req, res, next) => {
 
   const hM = heightCm / 100;
   const bmi = Number((weight / (hM * hM)).toFixed(1));
-  const stdKcal = Math.round(hM * hM * 21.5 * 30 / 50) * 50; // 50kcal 단위 반올림
-  const finalTargetKcal =
-    targetKcal && targetKcal >= 1000 && targetKcal <= 5000
-      ? Math.round(targetKcal)
-      : stdKcal;
   const dateStr = kstToday();
   const statusLabel = evaluateMetricStatus("WEIGHT", weight, bmi);
 
@@ -1540,9 +1589,20 @@ app.put("/api/users/me/body-profile", requireAuth, async (req, res, next) => {
     await conn.beginTransaction();
 
     const [users] = await conn.query(
-      "SELECT widget_config FROM users WHERE user_id = ? FOR UPDATE",
+      "SELECT birth_date, gender, widget_config FROM users WHERE user_id = ? FOR UPDATE",
       [userId],
     );
+    const stdKcal = computeRecommendedKcal({
+      heightCm,
+      weight,
+      birthDate: users[0]?.birth_date,
+      gender: users[0]?.gender,
+    });
+    const finalTargetKcal =
+      targetKcal && targetKcal >= 1000 && targetKcal <= 5000
+        ? Math.round(targetKcal)
+        : stdKcal;
+
     const current = parseWidgetConfig(users[0]?.widget_config);
     const nextConfig = {
       ...current,

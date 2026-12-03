@@ -41,6 +41,7 @@ export default function ProfileEditScreen() {
   const [phone, setPhone] = useState('');
 
   const [name, setName] = useState('');
+  const [gender, setGender] = useState<'M' | 'F' | ''>('');
   const [bloodType, setBloodType] = useState('');
   const [managedDisease, setManagedDisease] = useState('');
   const [allergy, setAllergy] = useState('');
@@ -55,6 +56,7 @@ export default function ProfileEditScreen() {
       .then((user) => {
         if (!active) return;
         setName(user.name || '');
+        setGender(user.gender === 'M' || user.gender === 'F' ? user.gender : '');
         setBirthDate(user.birth_date || '');
         setPhone(user.phone || '');
         setBloodType(user.blood_type || '');
@@ -125,6 +127,7 @@ export default function ProfileEditScreen() {
         auth: true,
         body: {
           name: trimmedName,
+          gender: gender || null,
           blood_type: bloodType || null,
           managed_disease: managedDisease.trim() || null,
           allergy: allergy.trim() || null,
@@ -200,6 +203,41 @@ export default function ProfileEditScreen() {
                 onFocus={() => setFocus('name')}
                 onBlur={() => setFocus(null)}
               />
+
+              <View style={styles.spacer} />
+              <FieldLabel>성별 (맞춤 권장 칼로리 계산 기준)</FieldLabel>
+              <View style={styles.chipGrid}>
+                {(
+                  [
+                    { value: 'M', label: '남성' },
+                    { value: 'F', label: '여성' },
+                  ] as const
+                ).map((opt) => {
+                  const selected = gender === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => setGender(opt.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.chip,
+                        { flex: 1 },
+                        selected && styles.chipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          selected && styles.chipTextActive,
+                        ]}
+                      >
+                        {selected ? `✓ ${opt.label}` : opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
               <View style={styles.readonlyRow}>
                 <View style={styles.readonlyItem}>

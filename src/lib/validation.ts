@@ -3,6 +3,9 @@
 export const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', '모름'] as const;
 export type BloodType = (typeof BLOOD_TYPES)[number];
 
+export const GENDERS = ['M', 'F'] as const;
+export type Gender = (typeof GENDERS)[number];
+
 export const digitsOnly = (v: string) => v.replace(/\D/g, '');
 export const isPhone = (v: string) => /^\d{10,11}$/.test(digitsOnly(v));
 export const isLoginId = (v: string) => /^[A-Za-z0-9]{4,50}$/.test(v);
@@ -21,6 +24,7 @@ export function isValidBirthDate(v: string) {
 export interface SignUpForm {
   name: string;
   birth_date: string;
+  gender: Gender | '';
   phone: string;
   login_id: string;
   password: string;
@@ -52,6 +56,8 @@ export function validateSignUp(f: SignUpForm): SignUpErrors {
 
   if (!f.birth_date) e.birth_date = '생년월일을 입력해 주세요.';
   else if (!isValidBirthDate(f.birth_date)) e.birth_date = '올바른 생년월일(YYYY-MM-DD)을 입력해 주세요. 미래 날짜는 안 됩니다.';
+
+  if (!f.gender) e.gender = '성별을 선택해 주세요.';
 
   if (!f.phone) e.phone = '휴대폰 번호를 입력해 주세요.';
   else if (!isPhone(f.phone)) e.phone = '휴대폰 번호는 숫자 10~11자리로 입력해 주세요.';

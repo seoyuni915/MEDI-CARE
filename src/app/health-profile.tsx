@@ -17,11 +17,20 @@ import {
   PrimaryButton,
   Screen,
 } from '@/components/ui';
+import type { PublicUser } from '../../types/database';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError, request } from '@/lib/api';
-import { evalBmi, getStandardWeight } from '@/components/health/constants';
+import { manAge } from '@/lib/format';
+import {
+  computeRecommendedKcal,
+  evalBmi,
+  getStandardWeight,
+} from '@/components/health/constants';
 
 export default function HealthProfileScreen() {
+  const [userGender, setUserGender] = useState<'M' | 'F' | null>(null);
+  const [userAge, setUserAge] = useState<number | null>(null);
+
   const [heightCm, setHeightCm] = useState('');
   const [weight, setWeight] = useState('');
   const [muscle, setMuscle] = useState('');
@@ -33,6 +42,24 @@ export default function HealthProfileScreen() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // 회원가입 시 등록된 성별·생년월일(만 나이)·기존 키를 불러와 맞춤 권장 칼로리 계산에 반영
+  useEffect(() => {
+    let active = true;
+    request<PublicUser>('/api/users/me', { auth: true })
+      .then((me) => {
+        if (!active) return;
+        setUserGender(me.gender === 'M' || me.gender === 'F' ? me.gender : null);
+        setUserAge(me.birth_date ? manAge(me.birth_date) : null);
+        if (me.height_cm) {
+          setHeightCm((prev) => prev || String(me.height_cm));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const numHeight = Number(heightCm);
   const numWeight = Number(weight);
   const validHeight =
@@ -40,9 +67,16 @@ export default function HealthProfileScreen() {
   const validWeight =
     Number.isFinite(numWeight) && numWeight >= 20 && numWeight <= 300;
 
-  const stdWeight = validHeight ? getStandardWeight(numHeight) : null;
-  const recommendedKcal = stdWeight
-    ? Math.round((stdWeight * 30) / 50) * 50
+  const stdWeight = validHeight
+    ? getStandardWeight(numHeight, userGender)
+    : null;
+  const recommendedKcal = validHeight
+    ? computeRecommendedKcal({
+        heightCm: numHeight,
+        weight: validWeight ? numWeight : null,
+        age: userAge,
+        gender: userGender,
+      })
     : null;
   const computedBmi =
     validHeight && validWeight
@@ -51,6 +85,13 @@ export default function HealthProfileScreen() {
         )
       : null;
   const bmiEval = computedBmi ? evalBmi(computedBmi) : null;
+
+  const basisLabel = [
+    userAge !== null ? `만 ${userAge}세` : null,
+    userGender === 'M' ? '남성' : userGender === 'F' ? '여성' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   // 키 입력 시 권장 칼로리를 자동으로 채워줌 (사용자가 직접 수정하기 전까지)
   useEffect(() => {
@@ -176,7 +217,9 @@ export default function HealthProfileScreen() {
               ) : null}
               {recommendedKcal ? (
                 <View style={styles.previewRow}>
-                  <Text style={styles.previewLabel}>권장 일일 섭취량</Text>
+                  <Text style={styles.previewLabel}>
+                    권장 일일 섭취량{basisLabel ? ` (${basisLabel})` : ''}
+                  </Text>
                   <Text style={styles.previewVal}>
                     {recommendedKcal.toLocaleString()} kcal
                   </Text>

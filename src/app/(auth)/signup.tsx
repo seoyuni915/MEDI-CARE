@@ -38,6 +38,7 @@ import {
 const EMPTY: SignUpForm = {
   name: "",
   birth_date: "",
+  gender: "",
   phone: "",
   login_id: "",
   password: "",
@@ -53,6 +54,7 @@ const EMPTY: SignUpForm = {
 const FIELD_NAMES: Partial<Record<keyof SignUpForm, string>> = {
   name: "이름",
   birth_date: "생년월일",
+  gender: "성별",
   phone: "휴대폰 번호",
   login_id: "아이디",
   password: "비밀번호",
@@ -229,6 +231,7 @@ export default function SignUp() {
         body: {
           name: form.name.trim(),
           birth_date: form.birth_date,
+          gender: form.gender,
           phone: digitsOnly(form.phone),
           login_id: form.login_id,
           password: form.password,
@@ -350,6 +353,46 @@ export default function SignUp() {
               accessibilityLabel="생년월일, 연도 월 일 숫자 8자리"
             />
             <ErrorText>{errorOf("birth_date")}</ErrorText>
+          </View>
+
+          {/* 성별 */}
+          <View style={styles.field}>
+            <FieldLabel>성별</FieldLabel>
+            <View style={styles.genderRow}>
+              {(
+                [
+                  { value: "M", label: "남성" },
+                  { value: "F", label: "여성" },
+                ] as const
+              ).map((opt) => {
+                const selected = form.gender === opt.value;
+                return (
+                  <Pressable
+                    key={opt.value}
+                    onPress={() => {
+                      set("gender", opt.value);
+                      touch("gender");
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    style={[
+                      styles.genderBtn,
+                      selected && styles.genderBtnOn,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.genderBtnText,
+                        selected && styles.genderBtnTextOn,
+                      ]}
+                    >
+                      {selected ? `✓ ${opt.label}` : opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <ErrorText>{errorOf("gender")}</ErrorText>
           </View>
 
           {/* 휴대폰 번호 + 인증 */}
@@ -792,4 +835,22 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   retryText: { fontSize: 16, fontWeight: "700", color: colors.error },
+  genderRow: { flexDirection: "row", gap: 10 },
+  genderBtn: {
+    flex: 1,
+    height: sizes.inputHeight,
+    borderRadius: sizes.radius,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.field,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  genderBtnOn: {
+    borderWidth: 1.5,
+    borderColor: colors.teal,
+    backgroundColor: colors.tealSoft,
+  },
+  genderBtnText: { fontSize: 17, fontWeight: "700", color: colors.ink3 },
+  genderBtnTextOn: { color: colors.tealDark, fontWeight: "800" },
 });

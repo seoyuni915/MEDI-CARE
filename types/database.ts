@@ -6,6 +6,7 @@ export interface User {
   user_id: number;
   name: string;
   birth_date: string; // DATE ('YYYY-MM-DD')
+  gender?: "M" | "F" | null; // 성별 ('M' 남성, 'F' 여성)
   phone: string;
   login_id: string;
   password?: string; // 보안상 조회 시 제외될 수 있으므로 optional 처리
