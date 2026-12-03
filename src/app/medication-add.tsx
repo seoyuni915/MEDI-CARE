@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -10,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Image } from 'expo-image';
 import {
   CameraView,
   useCameraPermissions,
@@ -29,13 +31,15 @@ import {
   createMedication,
   requestOcr,
   requestQr,
+  searchDrugs,
 } from '@/features/medication/api';
 import {
   addDaysKey,
   formatShortDate,
   todayKey,
 } from '@/features/medication/schedule';
-import type { RegMethod } from '@/features/medication/types';
+import { pickImageBase64 } from '@/features/insurance/components';
+import type { DrugInfo, RegMethod } from '@/features/medication/types';
 
 type Step = 'choose' | 'photo' | 'qr' | 'form';
 
@@ -93,8 +97,14 @@ const METHODS: { key: RegMethod; step: Step; title: string; sub: string }[] = [
 ];
 
 export default function MedicationAdd() {
-  const { date } = useLocalSearchParams<{ date?: string }>();
+  const { date, drugName } = useLocalSearchParams<{
+    date?: string;
+    drugName?: string;
+  }>();
   const dateStr = Array.isArray(date) ? date[0] : date;
+  const initialDrugName = (
+    Array.isArray(drugName) ? drugName[0] : drugName
+  )?.trim();
   const fromDate = isDateKey(dateStr);
   const startDate = fromDate ? dateStr : todayKey();
   const defaultDays = fromDate ? '1' : '';
@@ -104,7 +114,7 @@ export default function MedicationAdd() {
   const [cameraReady, setCameraReady] = useState(false);
   const scanningRef = useRef(false);
 
-  const [step, setStep] = useState<Step>('choose');
+  const [step, setStep] = useState<Step>(initialDrugName ? 'form' : 'choose');
   const [method, setMethod] = useState<RegMethod>('MANUAL');
   const [busy, setBusy] = useState(false);
 
@@ -117,10 +127,62 @@ export default function MedicationAdd() {
     times: [''],
     method: regMethod,
   });
-  const [entries, setEntries] = useState<Entry[]>(() => [newEntry()]);
+  const [entries, setEntries] = useState<Entry[]>(() => [
+    newEntry(initialDrugName || '', 'MANUAL'),
+  ]);
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // 식약처 약품 검색 모달 상태
+  const [searchTargetKey, setSearchTargetKey] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<DrugInfo[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchDone, setSearchDone] = useState(false);
+
+  const openDrugSearch = (entry: Entry) => {
+    setSearchTargetKey(entry.key);
+    setSearchQuery(entry.name.trim());
+    setSearchResults([]);
+    setSearchError('');
+    setSearchDone(false);
+    if (entry.name.trim().length >= 1) {
+      void runDrugSearch(entry.name.trim());
+    }
+  };
+
+  const runDrugSearch = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? searchQuery).trim();
+    if (!q) {
+      setSearchError('검색할 약 이름을 입력해 주세요.');
+      return;
+    }
+    setSearching(true);
+    setSearchError('');
+    setSearchDone(false);
+    try {
+      const items = await searchDrugs(q);
+      setSearchResults(items ?? []);
+      setSearchDone(true);
+    } catch (err) {
+      setSearchError(
+        err instanceof ApiError
+          ? err.message
+          : '식약처 약품 검색에 실패했어요. 잠시 후 다시 시도해 주세요.',
+      );
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const selectSearchedDrug = (item: DrugInfo) => {
+    if (searchTargetKey !== null && item.item_name) {
+      updateEntry(searchTargetKey, { name: item.item_name.slice(0, 100) });
+    }
+    setSearchTargetKey(null);
+  };
 
   const nameErrorOf = (e: Entry) =>
     touched && !e.name.trim() ? '약 이름을 입력해 주세요.' : undefined;
@@ -200,12 +262,35 @@ export default function MedicationAdd() {
     setStep(m.step);
   };
 
+  const DEFAULT_TIMES = ['08:00', '12:30', '19:00', '22:00', '10:00', '15:00'];
+
   const runOcr = async (base64: string) => {
     setError('');
     setBusy(true);
     try {
       const res = await requestOcr(base64);
-      setEntries([newEntry(res.drug_name ?? '', 'OCR')]);
+      const items = res.items && res.items.length > 0
+        ? res.items
+        : res.drug_name
+          ? [{ drug_name: res.drug_name, days: null, count: null }]
+          : [];
+      if (items.length === 0) {
+        setError('사진에서 약 이름을 찾지 못했어요. 다시 촬영해 주세요.');
+        return;
+      }
+      setEntries(
+        items.map((it) => {
+          const cnt = it.count && it.count >= 1 && it.count <= MAX_COUNT ? it.count : 1;
+          return {
+            key: nextKey.current++,
+            name: it.drug_name,
+            days: it.days ? String(it.days) : defaultDays,
+            count: String(cnt),
+            times: Array.from({ length: cnt }, (_, idx) => DEFAULT_TIMES[idx] ?? '08:00'),
+            method: 'OCR',
+          };
+        }),
+      );
       setStep('form');
     } catch (err) {
       setError(
@@ -215,6 +300,18 @@ export default function MedicationAdd() {
       );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const pickPhotoFromLibrary = async () => {
+    if (busy) return;
+    setError('');
+    try {
+      const b64 = await pickImageBase64('library');
+      if (!b64) return;
+      await runOcr(b64);
+    } catch {
+      setError('앨범에서 사진을 불러오지 못했어요.');
     }
   };
 
@@ -404,11 +501,19 @@ export default function MedicationAdd() {
                 />
               ) : null}
               <PrimaryButton
-                label="시연용 처방전 사진 인식하기"
-                onPress={() => void runOcr('DEMO_OCR_IMAGE_BASE64')}
+                label="앨범에서 처방전 · 약봉투 선택"
+                onPress={pickPhotoFromLibrary}
                 loading={busy}
                 style={{ marginTop: 12 }}
               />
+              <Pressable
+                onPress={() => void runOcr('DEMO_OCR_IMAGE_BASE64')}
+                disabled={busy}
+                accessibilityRole="button"
+                style={styles.retake}
+              >
+                <Text style={styles.retakeText}>시연용 샘플 처방전으로 테스트</Text>
+              </Pressable>
             </>
           ) : step === 'qr' ? (
             <>
@@ -443,11 +548,23 @@ export default function MedicationAdd() {
                   </View>
 
                   <View style={styles.field}>
-                    <FieldLabel>약 이름</FieldLabel>
+                    <View style={styles.nameLabelRow}>
+                      <FieldLabel>약 이름</FieldLabel>
+                      <Pressable
+                        onPress={() => openDrugSearch(entry)}
+                        accessibilityRole="button"
+                        style={({ pressed }) => [
+                          styles.mfdsBtn,
+                          pressed && { opacity: 0.8 },
+                        ]}
+                      >
+                        <Text style={styles.mfdsBtnText}>🔍 식약처 검색</Text>
+                      </Pressable>
+                    </View>
                     <Input
                       value={entry.name}
                       onChangeText={(t) => updateEntry(entry.key, { name: t })}
-                      placeholder="예: 메트포르민정 500mg"
+                      placeholder="예: 타이레놀, 메트포르민정 500mg"
                       maxLength={100}
                       invalid={!!nameErrorOf(entry)}
                       accessibilityLabel={`약 ${index + 1} 이름`}
@@ -579,6 +696,150 @@ export default function MedicationAdd() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* 식약처 e약은요 약품 검색 모달 */}
+      <Modal
+        visible={searchTargetKey !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSearchTargetKey(null)}
+        statusBarTranslucent
+      >
+        <View style={styles.searchModalRoot}>
+          <Pressable
+            style={styles.searchModalBackdrop}
+            onPress={() => setSearchTargetKey(null)}
+          />
+          <View style={styles.searchModalCard}>
+            <View style={styles.searchModalHeader}>
+              <Text style={styles.searchModalTitle}>식약처 의약품 검색</Text>
+              <Pressable
+                onPress={() => setSearchTargetKey(null)}
+                hitSlop={10}
+                style={styles.searchCloseBtn}
+                accessibilityRole="button"
+              >
+                <Text style={styles.searchCloseText}>✕</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.searchModalSub}>
+              식약처 공식 e약은요 DB에서 정확한 약 이름을 선택해 등록하세요.
+            </Text>
+
+            <View style={styles.searchInputRow}>
+              <Input
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="약 이름 입력 (예: 타이레놀, 게보린)"
+                returnKeyType="search"
+                onSubmitEditing={() => void runDrugSearch()}
+                style={styles.searchInput}
+              />
+              <Pressable
+                onPress={() => void runDrugSearch()}
+                disabled={searching}
+                style={({ pressed }) => [
+                  styles.searchRunBtn,
+                  (pressed || searching) && { opacity: 0.85 },
+                ]}
+                accessibilityRole="button"
+              >
+                {searching ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.searchRunBtnText}>검색</Text>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.quickChipRow}>
+              {['타이레놀', '게보린', '아스피린', '판피린'].map((kw) => (
+                <Pressable
+                  key={kw}
+                  onPress={() => {
+                    setSearchQuery(kw);
+                    void runDrugSearch(kw);
+                  }}
+                  style={styles.quickChip}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.quickChipText}>{kw}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {searchError ? <ErrorText>{searchError}</ErrorText> : null}
+
+            <ScrollView
+              style={styles.searchList}
+              contentContainerStyle={styles.searchListContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              {searching ? (
+                <View style={styles.searchStateBox}>
+                  <ActivityIndicator color={colors.teal} />
+                  <Text style={styles.searchStateText}>
+                    식약처에서 약품을 찾는 중...
+                  </Text>
+                </View>
+              ) : searchResults.length > 0 ? (
+                searchResults.map((item, idx) => (
+                  <Pressable
+                    key={`${item.item_name ?? 'drug'}-${idx}`}
+                    onPress={() => selectSearchedDrug(item)}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.searchResultRow,
+                      pressed && { opacity: 0.82 },
+                    ]}
+                  >
+                    {item.item_image ? (
+                      <Image
+                        source={{ uri: item.item_image }}
+                        style={styles.searchThumb}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <View style={styles.searchThumbPlaceholder}>
+                        <Text style={{ fontSize: 18 }}>💊</Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.searchResultName} numberOfLines={2}>
+                        {item.item_name}
+                      </Text>
+                      {item.entp_name ? (
+                        <Text style={styles.searchResultEntp} numberOfLines={1}>
+                          {item.entp_name}
+                        </Text>
+                      ) : null}
+                      {item.efcy ? (
+                        <Text style={styles.searchResultEfcy} numberOfLines={2}>
+                          {item.efcy}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.searchSelectTag}>선택</Text>
+                  </Pressable>
+                ))
+              ) : searchDone ? (
+                <View style={styles.searchStateBox}>
+                  <Text style={styles.searchStateText}>
+                    일치하는 약품을 찾지 못했어요.{'\n'}다른 키워드로 다시
+                    검색해 보세요.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.searchStateBox}>
+                  <Text style={styles.searchStateText}>
+                    약 이름을 입력하고 검색 버튼을 눌러주세요.
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -677,4 +938,189 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   retakeText: { fontSize: 15, fontWeight: '700', color: colors.ink4 },
+  nameLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  mfdsBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: '#E6F7F2',
+    borderWidth: 1,
+    borderColor: '#CBECE3',
+    marginBottom: 4,
+  },
+  mfdsBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
+  searchModalRoot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 32,
+  },
+  searchModalBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+  },
+  searchModalCard: {
+    width: '100%',
+    maxWidth: 368,
+    maxHeight: '84%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 18,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    elevation: 16,
+  },
+  searchModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  searchModalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  searchCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchCloseText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  searchModalSub: {
+    marginTop: 4,
+    marginBottom: 12,
+    fontSize: 13,
+    color: '#64748B',
+  },
+  searchInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    height: 46,
+    fontSize: 15,
+    paddingHorizontal: 14,
+  },
+  searchRunBtn: {
+    height: 46,
+    paddingHorizontal: 16,
+    borderRadius: sizes.radius,
+    backgroundColor: colors.teal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchRunBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  quickChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  quickChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  quickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  searchList: {
+    marginTop: 6,
+    maxHeight: 320,
+  },
+  searchListContent: {
+    gap: 8,
+    paddingBottom: 6,
+  },
+  searchStateBox: {
+    paddingVertical: 28,
+    alignItems: 'center',
+    gap: 10,
+  },
+  searchStateText: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  searchResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  searchThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  searchThumbPlaceholder: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#E6F7F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchResultName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  searchResultEntp: {
+    marginTop: 2,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  searchResultEfcy: {
+    marginTop: 3,
+    fontSize: 12,
+    color: '#475569',
+    lineHeight: 16,
+  },
+  searchSelectTag: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.tealDark,
+    backgroundColor: '#E6F7F2',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
 });

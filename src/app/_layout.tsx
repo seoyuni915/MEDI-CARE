@@ -15,6 +15,8 @@ function RootNavigator() {
     const inApp =
       group === '(tabs)' ||
       group === 'mypage' ||
+      group === 'profile-edit' ||
+      group === 'rewards' ||
       group === 'emergency' ||
       group === 'health-profile' ||
       group === 'health-report' ||
@@ -36,6 +38,8 @@ function RootNavigator() {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="mypage" />
+      <Stack.Screen name="profile-edit" />
+      <Stack.Screen name="rewards" />
       <Stack.Screen name="emergency" />
       <Stack.Screen name="health-profile" />
       <Stack.Screen name="health-report/[id]" />

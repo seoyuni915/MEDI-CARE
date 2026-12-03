@@ -17,7 +17,7 @@ import type { PublicUser } from '../../../types/database';
 import { ErrorText, FieldLabel, Input, PrimaryButton, Screen } from '@/components/ui';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError, request } from '@/lib/api';
-import { createClaim, fetchClaims } from '@/features/claim/api';
+import { cancelClaim, createClaim, deleteUploadedDoc, fetchClaims } from '@/features/claim/api';
 import { ClaimHeader, ClaimTabs, PrivacyNote, StatusBadge } from '@/features/claim/components';
 import {
   DOC_TYPE_LABEL,
@@ -57,6 +57,8 @@ export default function ClaimScreen() {
   // ── 진행 내역 상태 ──
   const [historyData, setHistoryData] = useState<ClaimList | null>(null);
   const [historyError, setHistoryError] = useState('');
+  const [cancelTarget, setCancelTarget] = useState<Claim | null>(null);
+  const [canceling, setCanceling] = useState(false);
 
   // ── 인앱 안내 모달 ──
   const [notice, setNotice] = useState<{ title: string; message?: string; onConfirm?: () => void } | null>(null);
@@ -128,6 +130,39 @@ export default function ClaimScreen() {
     setDetail('');
     setTouched(false);
     setFormError('');
+  };
+
+  const handleRemoveDoc = (index: number) => {
+    const target = docs[index];
+    setDocs((list) => list.filter((_, j) => j !== index));
+    if (target?.url) {
+      void deleteUploadedDoc(target.url).catch(() => {});
+    }
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget || canceling) return;
+    setCanceling(true);
+    try {
+      const res = await cancelClaim(cancelTarget.claim_id);
+      setCancelTarget(null);
+      await loadPointsAndHistory(true);
+      setNotice({
+        title: '실비 청구 취소 완료',
+        message:
+          res.points_reclaimed > 0
+            ? `청구 내역과 첨부 서류가 삭제되었으며,\n지급된 ${res.points_reclaimed}P가 회수되었습니다.`
+            : '청구 내역과 첨부 서류가 삭제되었습니다.',
+      });
+    } catch (err) {
+      setCancelTarget(null);
+      setNotice({
+        title: '청구 취소 불가',
+        message: err instanceof ApiError ? err.message : '청구를 취소하지 못했어요. 잠시 후 다시 시도해 주세요.',
+      });
+    } finally {
+      setCanceling(false);
+    }
   };
 
   const submit = async () => {
@@ -218,7 +253,7 @@ export default function ClaimScreen() {
                     <Image source={{ uri: d.preview }} style={s.thumb} />
                     <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]}</Text>
                     <Pressable
-                      onPress={() => setDocs((list) => list.filter((_, j) => j !== i))}
+                      onPress={() => handleRemoveDoc(i)}
                       accessibilityRole="button"
                       accessibilityLabel={`${DOC_TYPE_LABEL[d.type]} 빼기`}
                       hitSlop={8}
@@ -345,7 +380,7 @@ export default function ClaimScreen() {
               <Text style={s.section}>최근 청구 내역</Text>
               {historyData.items.length === 0 ? <Text style={s.empty}>아직 청구한 내역이 없어요.</Text> : null}
               {historyData.items.map((c) => (
-                <ClaimCard key={c.claim_id} claim={c} />
+                <ClaimCard key={c.claim_id} claim={c} onRequestCancel={setCancelTarget} />
               ))}
 
               <View style={s.note}>
@@ -391,6 +426,49 @@ export default function ClaimScreen() {
         </Pressable>
       </Modal>
 
+      {/* 청구 취소 확인 모달 */}
+      <Modal
+        visible={!!cancelTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!canceling) setCancelTarget(null);
+        }}
+      >
+        <View style={s.backdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>실비 청구를 취소할까요?</Text>
+            <Text style={s.modalBody}>
+              {cancelTarget
+                ? `'${cancelTarget.facility_name}' (${formatWon(cancelTarget.claim_amount)}) 청구를 취소하면 첨부 서류와 내역이 삭제되며, 접수 시 적립된 10P가 회수됩니다.`
+                : ''}
+            </Text>
+            <View style={s.modalBtnRow}>
+              <Pressable
+                onPress={() => setCancelTarget(null)}
+                disabled={canceling}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.modalCancelBtn, pressed && { opacity: 0.85 }]}
+              >
+                <Text style={s.modalCancelText}>닫기</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleConfirmCancel}
+                disabled={canceling}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.modalDangerBtn, (pressed || canceling) && { opacity: 0.85 }]}
+              >
+                {canceling ? (
+                  <ActivityIndicator size="small" color={colors.white} />
+                ) : (
+                  <Text style={s.modalDangerText}>청구 취소</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* 인앱 안내 모달 */}
       <Modal visible={!!notice} transparent animationType="fade" onRequestClose={() => setNotice(null)}>
         <View style={s.backdrop}>
@@ -413,8 +491,18 @@ export default function ClaimScreen() {
   );
 }
 
-function ClaimCard({ claim }: { claim: Claim }) {
+function ClaimCard({
+  claim,
+  onRequestCancel,
+}: {
+  claim: Claim;
+  onRequestCancel: (claim: Claim) => void;
+}) {
   const sup = claim.claim_status === 'SUP';
+  const isReq = claim.claim_status === 'REQ';
+  const isRev = claim.claim_status === 'REV';
+  const canCancel = isReq || sup; // 접수(REQ) 및 반려/보완요청(SUP) 상태만 취소 가능
+
   return (
     <View style={[s.card, sup && s.cardSup]}>
       <View style={s.cardTop}>
@@ -439,7 +527,7 @@ function ClaimCard({ claim }: { claim: Claim }) {
             accessibilityRole="button"
             style={({ pressed }) => [s.supBtn, pressed && { opacity: 0.85 }]}
           >
-            <Text style={s.supBtnText}>+ 누락된 추가 서류 지금 촬영·등록하기</Text>
+            <Text style={s.supBtnText}>+ 서류 보완 · 내용 수정하기</Text>
           </Pressable>
         </>
       ) : (
@@ -450,6 +538,20 @@ function ClaimCard({ claim }: { claim: Claim }) {
           <Text style={s.amount}>{formatWon(claim.claim_amount)}</Text>
         </View>
       )}
+
+      {canCancel ? (
+        <View style={s.cardFooter}>
+          <Pressable
+            onPress={() => onRequestCancel(claim)}
+            accessibilityRole="button"
+            style={({ pressed }) => [s.cancelBtn, pressed && { opacity: 0.8 }]}
+          >
+            <Text style={s.cancelBtnText}>청구 취소 · 삭제</Text>
+          </Pressable>
+        </View>
+      ) : isRev ? (
+        <Text style={s.revLockNote}>심사가 진행 중인 청구는 직접 취소·수정할 수 없어요.</Text>
+      ) : null}
     </View>
   );
 }
@@ -608,4 +710,48 @@ const s = StyleSheet.create({
   modalCard: { width: '100%', maxWidth: 360, padding: 22, borderRadius: 22, backgroundColor: colors.white },
   modalTitle: { fontSize: 19, fontWeight: '700', color: colors.ink },
   modalBody: { marginTop: 10, fontSize: 15, lineHeight: 22, color: colors.ink3 },
+  modalBtnRow: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  modalCancelBtn: {
+    flex: 1,
+    height: sizes.touch,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: { fontSize: 15, fontWeight: '700', color: '#475569' },
+  modalDangerBtn: {
+    flex: 1,
+    height: sizes.touch,
+    borderRadius: 14,
+    backgroundColor: colors.error,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalDangerText: { fontSize: 15, fontWeight: '800', color: colors.white },
+  cardFooter: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    alignItems: 'flex-end',
+  },
+  cancelBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  cancelBtnText: { fontSize: 13, fontWeight: '700', color: colors.error },
+  revLockNote: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.muted,
+  },
 });

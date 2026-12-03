@@ -1,10 +1,11 @@
 import Constants from "expo-constants";
 
-// 웹 브라우저에서는 localhost:3000, 실제 아이폰(Expo Go)에서는 PC의 로컬 IP:3000으로 자동 연결
+// EXPO_PUBLIC_API_URL이 설정되어 있으면 우선 사용(EC2 배포용), 없으면 로컬 개발 서버(:3000) 자동 연결
+const envApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const debuggerHost = Constants.expoConfig?.hostUri?.split(":")[0];
-export const API_BASE_URL = debuggerHost
-  ? `http://${debuggerHost}:3000`
-  : "http://localhost:3000";
+export const API_BASE_URL =
+  envApiUrl ||
+  (debuggerHost ? `http://${debuggerHost}:3000` : "http://localhost:3000");
 
 // 서버 응답 형식: { success, data?, message? }
 export interface ApiResponse<T> {

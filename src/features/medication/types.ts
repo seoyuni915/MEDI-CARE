@@ -13,6 +13,8 @@ export type DoseLog = MediLog;
 // 식약처 의약품개요정보(e약은요)에서 가져온 약 정보
 export interface DrugInfo {
   item_name: string | null;
+  entp_name?: string | null; // 제조/판매사
+  item_image?: string | null; // 낱알 이미지 URL
   efcy: string | null; // 효능
   use_method: string | null; // 사용법
   atpn_warn: string | null; // 주의사항 경고
@@ -25,10 +27,18 @@ export interface VerifyResult {
   matched: boolean;
   match_rate: number;
   dose_token: string | null;
+  reason?: string | null;
+}
+
+export interface OcrDrugItem {
+  drug_name: string;
+  days?: number | null;
+  count?: number | null;
 }
 
 export interface OcrResult {
   drug_name: string | null;
+  items?: OcrDrugItem[];
 }
 
 export type RegMethod = 'OCR' | 'QR' | 'MANUAL';

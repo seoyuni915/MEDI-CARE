@@ -7,6 +7,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -21,6 +22,7 @@ import {
   fetchMe,
   fetchMedications,
   fetchMonthLogs,
+  searchDrugs,
 } from '@/features/medication/api';
 import {
   AdherenceRing,
@@ -29,6 +31,7 @@ import {
   medColors,
   medStyles,
 } from '@/features/medication/components';
+import { DrugDetailModal } from '@/features/medication/DrugDetailModal';
 import {
   setupNotificationHandler,
   syncDoseReminders,
@@ -41,6 +44,7 @@ import {
   formatDoseTime,
   groupLogsByDay,
   monthlyAdherence,
+  todayKey,
   toMonthKey,
 } from '@/features/medication/schedule';
 import type {
@@ -61,6 +65,14 @@ const TRASH_RED_SVG =
 const firstSentence = (text: string) =>
   text.split(/(?<=[.。])\s/)[0].replace(/\.$/, '');
 
+const summarizeDrugText = (text: string, maxLen = 85) => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  const first = firstSentence(flat);
+  if (first.length <= maxLen) return first;
+  return `${first.slice(0, maxLen).trim()}…`;
+};
+
 export default function MedicationTabScreen() {
   const [segment, setSegment] = useState<'calendar' | 'info'>('calendar');
 
@@ -76,9 +88,53 @@ export default function MedicationTabScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // 약 삭제 확인 모달
-  const [deleteTarget, setDeleteTarget] = useState<MedicationItem | null>(null);
+  // 약 삭제 확인 모달 (캘린더에서는 1건, 약 정보 탭에서는 같은 약 전체 시간 삭제)
+  const [deleteTarget, setDeleteTarget] = useState<{
+    drugName: string;
+    items: MedicationItem[];
+  } | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // 약 정보 탭 아코디언 (선택한 약 종류만 펼쳐서 표시)
+  const [expandedDrugKey, setExpandedDrugKey] = useState<string | null>(null);
+
+  // 식약처 실시간 검색 상태 (약 정보 탭)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<DrugInfo[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchDone, setSearchDone] = useState(false);
+
+  // 식약처 의약품 상세 모달
+  const [detailModal, setDetailModal] = useState<{
+    name?: string;
+    info: DrugInfo | null;
+    allowAdd?: boolean;
+  } | null>(null);
+
+  const runSearch = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? searchQuery).trim();
+    if (!q) {
+      setSearchError('검색할 약 이름을 입력해 주세요.');
+      return;
+    }
+    setSearching(true);
+    setSearchError('');
+    setSearchDone(false);
+    try {
+      const items = await searchDrugs(q);
+      setSearchResults(items ?? []);
+      setSearchDone(true);
+    } catch (err) {
+      setSearchError(
+        err instanceof ApiError
+          ? err.message
+          : '식약처 검색에 실패했어요. 잠시 후 다시 시도해 주세요.',
+      );
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setError('');
@@ -89,21 +145,37 @@ export default function MedicationTabScreen() {
         fetchMonthLogs(toMonthKey(year, month)),
       ]);
       const safeMeds = medList ?? [];
+      const safeLogs = monthLogs ?? [];
       setPoints(me.points ?? 0);
       setMeds(safeMeds);
-      setLogs(monthLogs ?? []);
-      void syncDoseReminders(safeMeds);
+      setLogs(safeLogs);
 
-      // 약 정보 비동기 로드 (식약처 키 미설정 시 null)
+      const today = todayKey();
+      const takenTodayIds = new Set(
+        safeLogs
+          .filter((l) => l.dosed_at.slice(0, 10) === today)
+          .map((l) => l.medication_id),
+      );
+      void syncDoseReminders(safeMeds, takenTodayIds);
+
+      // 약 정보 비동기 로드 (같은 약 이름은 1회만 식약처 API 호출 후 공유)
       if (safeMeds.length > 0) {
-        const pairs = await Promise.all(
-          safeMeds.map(async (m) => {
-            const info = await fetchDrugInfo(m.medication_id).catch(() => null);
-            return [m.medication_id, info] as const;
+        const repByName = new Map<string, MedicationItem>();
+        for (const m of safeMeds) {
+          const key = m.drug_name.trim();
+          if (!repByName.has(key)) repByName.set(key, m);
+        }
+        const infoByName = new Map<string, DrugInfo | null>();
+        await Promise.all(
+          Array.from(repByName.entries()).map(async ([key, rep]) => {
+            const info = await fetchDrugInfo(rep.medication_id).catch(() => null);
+            infoByName.set(key, info);
           }),
         );
         const map: Record<number, DrugInfo | null> = {};
-        for (const [id, info] of pairs) map[id] = info;
+        for (const m of safeMeds) {
+          map[m.medication_id] = infoByName.get(m.drug_name.trim()) ?? null;
+        }
         setDrugInfos(map);
       } else {
         setDrugInfos({});
@@ -132,6 +204,56 @@ export default function MedicationTabScreen() {
     [selected, meds, logsByDay],
   );
 
+  // 약 정보 탭용: 같은 이름의 약(예: 1일 3회 등록)은 한 종류로 묶어서 표시
+  const groupedMeds = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        drugName: string;
+        items: MedicationItem[];
+        times: string[];
+        startDate: string | null;
+        endDate: string | null;
+        lastLogId: number | null;
+        lastDosedAt: string | null;
+        primaryId: number;
+      }
+    >();
+
+    for (const m of meds) {
+      const key = m.drug_name.trim();
+      const timeLabel = formatDoseTime(m.dose_time);
+      const existing = groups.get(key);
+      if (!existing) {
+        groups.set(key, {
+          key,
+          drugName: m.drug_name,
+          items: [m],
+          times: [timeLabel],
+          startDate: m.start_date ?? null,
+          endDate: m.end_date ?? null,
+          lastLogId: m.last_log_id ?? null,
+          lastDosedAt: m.last_dosed_at ?? null,
+          primaryId: m.medication_id,
+        });
+      } else {
+        existing.items.push(m);
+        if (!existing.times.includes(timeLabel)) existing.times.push(timeLabel);
+        if (
+          m.last_log_id &&
+          (!existing.lastDosedAt ||
+            (m.last_dosed_at && m.last_dosed_at > existing.lastDosedAt))
+        ) {
+          existing.lastLogId = m.last_log_id;
+          existing.lastDosedAt = m.last_dosed_at ?? null;
+        }
+      }
+    }
+
+    return Array.from(groups.values());
+  }, [meds]);
+
   const moveMonth = (delta: number) => {
     const d = new Date(year, month - 1 + delta, 1);
     setYear(d.getFullYear());
@@ -154,8 +276,11 @@ export default function MedicationTabScreen() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
-      await deleteMedication(deleteTarget.medication_id);
+      for (const item of deleteTarget.items) {
+        await deleteMedication(item.medication_id);
+      }
       setDeleteTarget(null);
+      setExpandedDrugKey(null);
       await load();
     } catch (err) {
       setDeleteTarget(null);
@@ -200,11 +325,17 @@ export default function MedicationTabScreen() {
         </View>
 
         <View style={styles.headerRight}>
-          <View style={styles.pointPill}>
+          <TouchableOpacity
+            style={styles.pointPill}
+            activeOpacity={0.8}
+            onPress={() => router.push('/rewards?tab=history')}
+            accessibilityRole="button"
+            accessibilityLabel="보유 포인트 내역 보기"
+          >
             <Text style={styles.pointPillText}>
               {points.toLocaleString()}P
             </Text>
-          </View>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.myButton}
             activeOpacity={0.8}
@@ -332,7 +463,19 @@ export default function MedicationTabScreen() {
                   <DoseCard
                     key={item.medication.medication_id}
                     item={item}
-                    onDelete={() => setDeleteTarget(item.medication)}
+                    onDelete={() =>
+                      setDeleteTarget({
+                        drugName: item.medication.drug_name,
+                        items: [item.medication],
+                      })
+                    }
+                    onOpenInfo={() =>
+                      setDetailModal({
+                        name: item.medication.drug_name,
+                        info: drugInfos[item.medication.medication_id] ?? null,
+                        allowAdd: false,
+                      })
+                    }
                   />
                 ))
               )}
@@ -347,48 +490,213 @@ export default function MedicationTabScreen() {
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
-          {meds.length === 0 ? (
+          {/* 식약처 e약은요 실시간 검색 박스 */}
+          <View style={styles.mfdsSearchCard}>
+            <View style={styles.mfdsHeadRow}>
+              <Text style={styles.mfdsHeadTitle}>🔍 식약처 의약품 검색</Text>
+              <View style={styles.mfdsLiveBadge}>
+                <Text style={styles.mfdsLiveBadgeText}>e약은요 실시간</Text>
+              </View>
+            </View>
+            <Text style={styles.mfdsHeadSub}>
+              궁금한 약 이름을 검색해 효능·복용법·부작용·병용금기를 바로 확인하세요
+            </Text>
+
+            <View style={styles.mfdsInputRow}>
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="예: 타이레놀, 게보린, 아스피린"
+                placeholderTextColor={colors.muted}
+                returnKeyType="search"
+                onSubmitEditing={() => void runSearch()}
+                style={styles.mfdsInput}
+              />
+              <Pressable
+                onPress={() => void runSearch()}
+                disabled={searching}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.mfdsRunBtn,
+                  (pressed || searching) && { opacity: 0.85 },
+                ]}
+              >
+                {searching ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.mfdsRunBtnText}>검색</Text>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.mfdsChipRow}>
+              {['타이레놀', '게보린', '아스피린', '판피린'].map((kw) => (
+                <Pressable
+                  key={kw}
+                  onPress={() => {
+                    setSearchQuery(kw);
+                    void runSearch(kw);
+                  }}
+                  style={styles.mfdsQuickChip}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.mfdsQuickChipText}>{kw}</Text>
+                </Pressable>
+              ))}
+              {searchDone || searchResults.length > 0 ? (
+                <Pressable
+                  onPress={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setSearchDone(false);
+                    setSearchError('');
+                  }}
+                  style={styles.mfdsClearChip}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.mfdsClearChipText}>초기화</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {searchError ? (
+              <Text style={styles.mfdsError}>⚠ {searchError}</Text>
+            ) : null}
+
+            {searchResults.length > 0 ? (
+              <View style={styles.mfdsResultList}>
+                {searchResults.map((item, idx) => (
+                  <Pressable
+                    key={`${item.item_name ?? 'res'}-${idx}`}
+                    onPress={() =>
+                      setDetailModal({
+                        name: item.item_name ?? undefined,
+                        info: item,
+                        allowAdd: true,
+                      })
+                    }
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.mfdsResultItem,
+                      pressed && { opacity: 0.82 },
+                    ]}
+                  >
+                    {item.item_image ? (
+                      <Image
+                        source={{ uri: item.item_image }}
+                        style={styles.mfdsResultImg}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <View style={styles.mfdsResultImgFallback}>
+                        <Text style={{ fontSize: 16 }}>💊</Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.mfdsResultName} numberOfLines={2}>
+                        {item.item_name}
+                      </Text>
+                      {item.entp_name ? (
+                        <Text style={styles.mfdsResultEntp} numberOfLines={1}>
+                          {item.entp_name}
+                        </Text>
+                      ) : null}
+                      {item.efcy ? (
+                        <Text style={styles.mfdsResultEfcy} numberOfLines={1}>
+                          {firstSentence(item.efcy)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.mfdsResultMore}>상세 ›</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : searchDone && !searching ? (
+              <Text style={styles.mfdsEmpty}>
+                검색 결과가 없어요. 다른 약 이름으로 다시 찾아보세요.
+              </Text>
+            ) : null}
+          </View>
+
+          <View style={styles.myMedsHeaderRow}>
+            <Text style={styles.myMedsHeading}>
+              내 등록 의약품 ({groupedMeds.length})
+            </Text>
+            <Pressable
+              onPress={goAdd}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.addBtn,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Text style={styles.addBtnText}>+ 약 추가</Text>
+            </Pressable>
+          </View>
+
+          {groupedMeds.length === 0 ? (
             <View style={styles.medCard}>
               <PillIcon />
               <Text style={[styles.medName, { flex: 1 }]}>
                 등록된 약이 없어요
               </Text>
-              <Pressable onPress={goAdd} style={styles.addBtn}>
-                <Text style={styles.addBtnText}>+ 약 추가</Text>
-              </Pressable>
             </View>
           ) : (
-            meds.map((med, index) => {
-              const info = drugInfos[med.medication_id] ?? null;
-              return (
-                <View
-                  key={med.medication_id}
-                  style={index > 0 ? styles.medBlockNext : undefined}
-                >
-                  <View style={styles.medCard}>
-                    <PillIcon />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.medName}>{med.drug_name}</Text>
-                      <Text style={styles.medSub} numberOfLines={2}>
-                        {info?.efcy ? `${firstSentence(info.efcy)} · ` : ''}
-                        {formatDoseTime(med.dose_time)} 복용
-                        {med.start_date && med.end_date
-                          ? ` (${med.start_date.slice(5)} ~ ${med.end_date.slice(5)})`
-                          : ''}
-                      </Text>
-                    </View>
-                    <View style={styles.medCardActions}>
-                      {index === 0 ? (
-                        <Pressable onPress={goAdd} style={styles.addBtn}>
-                          <Text style={styles.addBtnText}>+ 추가</Text>
-                        </Pressable>
-                      ) : null}
+            <View style={styles.medListWrap}>
+              {groupedMeds.map((group) => {
+                const info = drugInfos[group.primaryId] ?? null;
+                const expanded = expandedDrugKey === group.key;
+                const timesText =
+                  group.times.length > 1
+                    ? `1일 ${group.times.length}회 (${group.times.join(' · ')})`
+                    : `${group.times[0]} 복용`;
+                return (
+                  <View key={group.key} style={styles.medAccordionItem}>
+                    <View
+                      style={[
+                        styles.medCard,
+                        expanded && styles.medCardExpanded,
+                      ]}
+                    >
                       <Pressable
-                        onPress={() => setDeleteTarget(med)}
+                        style={styles.medCardMain}
+                        onPress={() =>
+                          setExpandedDrugKey((cur) =>
+                            cur === group.key ? null : group.key,
+                          )
+                        }
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded }}
+                      >
+                        <PillIcon />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.medName} numberOfLines={2}>
+                            {group.drugName}
+                          </Text>
+                          <Text style={styles.medSub} numberOfLines={2}>
+                            {timesText}
+                            {group.startDate && group.endDate
+                              ? ` · ${group.startDate.slice(5)} ~ ${group.endDate.slice(5)}`
+                              : ''}
+                          </Text>
+                          <Text style={styles.medDetailLink}>
+                            {expanded ? '정보 접기 ▴' : '약 정보 · 부작용 보기 ▾'}
+                          </Text>
+                        </View>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() =>
+                          setDeleteTarget({
+                            drugName: group.drugName,
+                            items: group.items,
+                          })
+                        }
                         hitSlop={8}
                         accessibilityRole="button"
-                        accessibilityLabel={`${med.drug_name} 삭제`}
+                        accessibilityLabel={`${group.drugName} 삭제`}
                         style={styles.trashBtn}
                       >
                         <Image
@@ -398,74 +706,142 @@ export default function MedicationTabScreen() {
                         />
                       </Pressable>
                     </View>
+
+                    {expanded ? (
+                      <View style={styles.medExpandedBody}>
+                        {info ? (
+                          <View style={styles.summaryBox}>
+                            <View style={styles.expandedTopBar}>
+                              <View style={styles.mfdsLiveBadge}>
+                                <Text style={styles.mfdsLiveBadgeText}>
+                                  식약처 e약은요 핵심 요약
+                                </Text>
+                              </View>
+                              <Pressable
+                                onPress={() =>
+                                  setDetailModal({
+                                    name: group.drugName,
+                                    info,
+                                    allowAdd: false,
+                                  })
+                                }
+                                accessibilityRole="button"
+                                style={styles.popupDetailBtn}
+                              >
+                                <Text style={styles.popupDetailBtnText}>
+                                  자세히 보기 ›
+                                </Text>
+                              </Pressable>
+                            </View>
+
+                            {info.efcy ? (
+                              <SummaryRow
+                                label="효능"
+                                text={summarizeDrugText(info.efcy, 80)}
+                              />
+                            ) : null}
+                            {info.use_method ? (
+                              <SummaryRow
+                                label="복용법"
+                                text={summarizeDrugText(info.use_method, 80)}
+                              />
+                            ) : null}
+                            {info.se ? (
+                              <SummaryRow
+                                label="부작용"
+                                text={summarizeDrugText(info.se, 80)}
+                              />
+                            ) : null}
+                            {info.atpn_warn || info.atpn ? (
+                              <SummaryRow
+                                label="주의사항"
+                                text={summarizeDrugText(
+                                  info.atpn_warn || info.atpn || '',
+                                  80,
+                                )}
+                                warn
+                              />
+                            ) : null}
+                            {info.intrc ? (
+                              <SummaryRow
+                                label="병용금기"
+                                text={summarizeDrugText(info.intrc, 75)}
+                                warn
+                              />
+                            ) : null}
+                          </View>
+                        ) : (
+                          <View style={[medStyles.card, styles.infoCard]}>
+                            <Text style={styles.infoText}>
+                              식약처 e약은요 DB에서 이 약의 상세 정보를 찾지
+                              못했어요. 위 의약품 검색에서 정식 약품명으로
+                              찾아보실 수 있어요.
+                            </Text>
+                          </View>
+                        )}
+
+                        {/* 부작용 · 불편 증상 메모 (M-04) */}
+                        <Pressable
+                          onPress={() => {
+                            if (!group.lastLogId) return;
+                            router.push({
+                              pathname: '/medication-memo',
+                              params: {
+                                logId: String(group.lastLogId),
+                                name: group.drugName,
+                                at: group.lastDosedAt ?? '',
+                              },
+                            });
+                          }}
+                          disabled={!group.lastLogId}
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: !group.lastLogId }}
+                          style={({ pressed }) => [
+                            styles.memoBtn,
+                            !group.lastLogId && { opacity: 0.6 },
+                            pressed && { opacity: 0.85 },
+                          ]}
+                        >
+                          <Text style={styles.memoTitle}>
+                            내 부작용 · 불편 증상 기록하기
+                          </Text>
+                          <Text style={styles.memoSub}>
+                            {group.lastLogId
+                              ? '불편했던 증상을 기록해 다음 진료 시 의사에게 보여줘요'
+                              : '복용 인증을 한 뒤에 기록할 수 있어요'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                   </View>
-
-                  {info ? (
-                    <>
-                      {info.se ? (
-                        <InfoSection
-                          title="일반적으로 알려진 기본 부작용"
-                          sub="복용 전 자주 나타나는 반응을 먼저 확인하세요"
-                          body={info.se}
-                        />
-                      ) : null}
-                      {info.atpn_warn || info.atpn ? (
-                        <InfoSection
-                          title="복약 주의사항"
-                          body={[info.atpn_warn, info.atpn]
-                            .filter(Boolean)
-                            .join('\n\n')}
-                        />
-                      ) : null}
-                      {info.intrc ? (
-                        <InfoSection title="병용금기" body={info.intrc} />
-                      ) : null}
-                    </>
-                  ) : (
-                    <View style={[medStyles.card, styles.infoCard]}>
-                      <Text style={styles.infoText}>
-                        식약처에서 이 약의 상세 정보를 찾지 못했어요. (API 키 설정 시 자동 조회됩니다)
-                      </Text>
-                    </View>
-                  )}
-
-                  {/* 부작용 · 불편 증상 메모 (M-04) */}
-                  <Pressable
-                    onPress={() => {
-                      if (!med.last_log_id) return;
-                      router.push({
-                        pathname: '/medication-memo',
-                        params: {
-                          logId: String(med.last_log_id),
-                          name: med.drug_name,
-                          at: med.last_dosed_at ?? '',
-                        },
-                      });
-                    }}
-                    disabled={!med.last_log_id}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: !med.last_log_id }}
-                    style={({ pressed }) => [
-                      styles.memoBtn,
-                      !med.last_log_id && { opacity: 0.6 },
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Text style={styles.memoTitle}>
-                      내 부작용 · 불편 증상 기록하기
-                    </Text>
-                    <Text style={styles.memoSub}>
-                      {med.last_log_id
-                        ? '불편했던 증상을 기록해 다음 진료 시 의사에게 보여줘요'
-                        : '복용 인증을 한 뒤에 기록할 수 있어요'}
-                    </Text>
-                  </Pressable>
-                </View>
-              );
-            })
+                );
+              })}
+            </View>
           )}
         </ScrollView>
       )}
+
+      {/* 식약처 의약품 상세 모달 */}
+      <DrugDetailModal
+        visible={detailModal !== null}
+        drugNameFallback={detailModal?.name}
+        info={detailModal?.info ?? null}
+        onClose={() => setDetailModal(null)}
+        primaryActionLabel={
+          detailModal?.allowAdd ? '내 복약 일정에 추가하기' : undefined
+        }
+        onPrimaryAction={
+          detailModal?.allowAdd
+            ? (selectedInfo) => {
+                setDetailModal(null);
+                router.push({
+                  pathname: '/medication-add',
+                  params: { drugName: selectedInfo.item_name ?? '' },
+                });
+              }
+            : undefined
+        }
+      />
 
       {/* 약 삭제 확인 중앙 팝업 모달 */}
       <Modal
@@ -496,7 +872,9 @@ export default function MedicationTabScreen() {
             <Text style={styles.modalTitle}>등록된 약을 삭제할까요?</Text>
             <Text style={styles.modalDesc}>
               {deleteTarget
-                ? `'${deleteTarget.drug_name}' (${formatDoseTime(deleteTarget.dose_time)})을 삭제하면\n이 약의 복약 기록도 함께 삭제돼요.`
+                ? deleteTarget.items.length > 1
+                  ? `'${deleteTarget.drugName}'의 복용 일정 ${deleteTarget.items.length}건(${deleteTarget.items.map((i) => formatDoseTime(i.dose_time)).join(' · ')})을 모두 삭제할까요?\n이 약의 복약 기록도 함께 삭제돼요.`
+                  : `'${deleteTarget.drugName}' (${formatDoseTime(deleteTarget.items[0].dose_time)})을 삭제하면\n이 약의 복약 기록도 함께 삭제돼요.`
                 : ''}
             </Text>
 
@@ -536,22 +914,29 @@ export default function MedicationTabScreen() {
   );
 }
 
-function InfoSection({
-  title,
-  sub,
-  body,
+function SummaryRow({
+  label,
+  text,
+  warn = false,
 }: {
-  title: string;
-  sub?: string;
-  body: string;
+  label: string;
+  text: string;
+  warn?: boolean;
 }) {
   return (
-    <View style={{ marginTop: 18 }}>
-      <Text style={medStyles.sectionTitle}>{title}</Text>
-      {sub ? <Text style={medStyles.sectionSub}>{sub}</Text> : null}
-      <View style={[medStyles.card, styles.infoCard]}>
-        <Text style={styles.infoText}>{body}</Text>
+    <View style={styles.summaryRow}>
+      <View
+        style={[styles.summaryTag, warn && styles.summaryTagWarn]}
+      >
+        <Text
+          style={[styles.summaryTagText, warn && styles.summaryTagTextWarn]}
+        >
+          {label}
+        </Text>
       </View>
+      <Text style={styles.summaryText} numberOfLines={2}>
+        {text}
+      </Text>
     </View>
   );
 }
@@ -559,9 +944,11 @@ function InfoSection({
 function DoseCard({
   item,
   onDelete,
+  onOpenInfo,
 }: {
   item: ScheduleItem;
   onDelete: () => void;
+  onOpenInfo: () => void;
 }) {
   const { medication, status, log } = item;
   const isNow = status === 'now';
@@ -593,14 +980,19 @@ function DoseCard({
       >
         {formatDoseTime(medication.dose_time)}
       </Text>
-      <View style={{ flex: 1 }}>
+      <Pressable
+        style={{ flex: 1 }}
+        onPress={onOpenInfo}
+        accessibilityRole="button"
+        accessibilityLabel={`${medication.drug_name} 식약처 상세 정보 보기`}
+      >
         <Text style={styles.doseName} numberOfLines={2}>
           {medication.drug_name}
         </Text>
         <Text style={[styles.doseStatus, { color: statusColor }]}>
           {statusText}
         </Text>
-      </View>
+      </Pressable>
 
       {status === 'now' ? (
         <Pressable
@@ -955,4 +1347,258 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modalDeleteText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  // 식약처 실시간 검색 카드
+  mfdsSearchCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 20,
+  },
+  mfdsHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  mfdsHeadTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  mfdsLiveBadge: {
+    backgroundColor: '#E6F7F2',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  mfdsLiveBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
+  mfdsHeadSub: {
+    fontSize: 12,
+    color: '#64748B',
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  mfdsInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  mfdsInput: {
+    flex: 1,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  mfdsRunBtn: {
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: '#1E9886',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mfdsRunBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  mfdsChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 10,
+  },
+  mfdsQuickChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  mfdsQuickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  mfdsClearChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: '#FEE2E2',
+  },
+  mfdsClearChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  mfdsError: {
+    marginTop: 10,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.error,
+  },
+  mfdsEmpty: {
+    marginTop: 12,
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    paddingVertical: 8,
+  },
+  mfdsResultList: {
+    marginTop: 12,
+    gap: 8,
+  },
+  mfdsResultItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  mfdsResultImg: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+  },
+  mfdsResultImgFallback: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#E6F7F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mfdsResultName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  mfdsResultEntp: {
+    marginTop: 2,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  mfdsResultEfcy: {
+    marginTop: 2,
+    fontSize: 12,
+    color: '#475569',
+  },
+  mfdsResultMore: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
+  myMedsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  myMedsHeading: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  medListWrap: {
+    gap: 10,
+  },
+  medAccordionItem: {
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  medCardMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  medCardExpanded: {
+    borderWidth: 1.5,
+    borderColor: '#1E9886',
+  },
+  medExpandedBody: {
+    marginTop: 8,
+    paddingHorizontal: 2,
+    paddingBottom: 6,
+  },
+  summaryBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 14,
+    gap: 10,
+  },
+  expandedTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  summaryTag: {
+    minWidth: 54,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: '#E6F7F2',
+    alignItems: 'center',
+    marginTop: 1,
+  },
+  summaryTagWarn: {
+    backgroundColor: '#FEF3C7',
+  },
+  summaryTagText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
+  summaryTagTextWarn: {
+    color: '#B45309',
+  },
+  summaryText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#334155',
+  },
+  popupDetailBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: '#E6F7F2',
+  },
+  popupDetailBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
+  medDetailLink: {
+    marginTop: 4,
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
 });

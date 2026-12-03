@@ -1,6 +1,7 @@
-// MEDI:CARE 복약관리 API — M-01 ~ M-04 (+ 약 삭제, 시연용 임시 AR/OCR/QR 지원)
+// MEDI:CARE 복약관리 API — M-01 ~ M-04 (+ 식약처 e약은요 + Gemini Vision OCR/AR 판별)
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { callGeminiJson } = require('../lib/gemini');
 
 const POINTS_PER_DOSE = 20; // 복용 인증 1회 적립 포인트
 const REWARD_CATEGORY = '복약'; // reward_logs.category
@@ -46,49 +47,246 @@ const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 
-// TODO(시연용 임시 구현): 실제 AI 알약 판별 모델 연동 전까지 시연 가능하도록 임시 일치율 반환
-// eslint-disable-next-line no-unused-vars
-async function matchPill(imageBase64, medication) {
-  if (!imageBase64) return null;
-  return 92; // 시연용 임시 일치율 92%
+function toGeminiImagePart(rawBase64) {
+  const s = String(rawBase64 ?? '').trim();
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(s);
+  if (m) {
+    return { inline_data: { mime_type: m[1], data: m[2] } };
+  }
+  return { inline_data: { mime_type: 'image/jpeg', data: s } };
 }
 
-// 식약처에서 약 이름으로 첫 번째 결과를 찾는다
+// Gemini Vision 알약 / 약봉투 AR 복약 판별 (M-03-1)
+async function matchPill(imageBase64, medication) {
+  if (!imageBase64) return null;
+  if (imageBase64 === 'DEMO_PILL_IMAGE_BASE64') {
+    return { rate: 92, reason: '시연용 샘플 이미지로 복약 확인 완료' };
+  }
+
+  const prompt = `당신은 시니어 복약 관리 앱(MEDI:CARE)의 복약 인증 AI입니다.
+사용자가 지금 복용해야 하는 약은 "${medication.drug_name}" 입니다.
+첨부된 사진을 보고 사용자가 실제 복용할 의약품(알약, 캡슐, 가루약 포, PTP 약포장, 약봉투, 약병 등)을 촬영했는지 판별하세요.
+
+판정 기준:
+- 사진에 알약/약포장/약봉투에 "${medication.drug_name}"(또는 핵심 성분/약품명)이 확인되면 match_rate 85~99
+- 약 이름이 직접 안 보이더라도 실제 알약·캡슐·약포장·약봉투·약병이 명확히 촬영되었으면 match_rate 70~84
+- 의약품과 무관한 사물(빈 손, 책상, 풍경, 사람 얼굴, 음식 등)이거나 너무 흐려서 약이 전혀 보이지 않으면 match_rate 0~35
+
+아래 JSON만 출력하세요:
+{
+  "is_medicine": boolean,
+  "match_rate": 0에서 100 사이 정수,
+  "reason": "한국어 1문장 판별 사유 (40자 이내)"
+}`;
+
+  try {
+    const parsed = await callGeminiJson(
+      [{ text: prompt }, toGeminiImagePart(imageBase64)],
+      { temperature: 0.1, timeoutMs: 20000 },
+    );
+    const rawRate = Number(parsed?.match_rate);
+    const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(100, Math.round(rawRate))) : 0;
+    const isMed = Boolean(parsed?.is_medicine);
+    const finalRate = isMed ? Math.max(rate, 55) : Math.min(rate, 40);
+    const reason =
+      typeof parsed?.reason === 'string' && parsed.reason.trim()
+        ? parsed.reason.trim().slice(0, 120)
+        : finalRate >= 50
+          ? '의약품이 확인되었습니다.'
+          : '사진에서 복용할 약을 찾지 못했어요.';
+    return { rate: finalRate, reason };
+  } catch (err) {
+    console.error('[medications/verify] Gemini 판별 실패:', err.message);
+    return null;
+  }
+}
+
+// Gemini Vision 처방전 / 약봉투 OCR (M-02)
+async function ocrPrescriptionImage(imageBase64) {
+  if (imageBase64 === 'DEMO_OCR_IMAGE_BASE64') {
+    return {
+      drug_name: '메트포르민정 500mg',
+      items: [{ drug_name: '메트포르민정 500mg', days: 7, count: 2 }],
+    };
+  }
+
+  const prompt = `이 이미지는 한국 병원·약국의 처방전, 약봉투 또는 의약품 상자입니다.
+사진에 적힌 의약품 이름과 복용 일수(총 투약일수), 1일 복용 횟수를 추출하세요.
+의약품이 여러 개이면 모두 items 배열에 넣으세요(최대 6개).
+의약품 이름을 전혀 찾을 수 없으면 items를 빈 배열 []로 반환하세요.
+
+아래 JSON만 출력하세요:
+{
+  "items": [
+    {
+      "drug_name": "약품명 문자열 (예: 타이레놀정 500mg)",
+      "days": 정수 또는 null (총 투약일수, 1~365),
+      "count": 정수 또는 null (1일 복용 횟수, 1~6)
+    }
+  ]
+}`;
+
+  const parsed = await callGeminiJson(
+    [{ text: prompt }, toGeminiImagePart(imageBase64)],
+    { temperature: 0, timeoutMs: 25000 },
+  );
+
+  const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+  const items = [];
+  const seen = new Set();
+  for (const it of rawItems) {
+    const name = typeof it?.drug_name === 'string' ? it.drug_name.trim().slice(0, 100) : '';
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const d = Number(it?.days);
+    const c = Number(it?.count);
+    items.push({
+      drug_name: name,
+      days: Number.isInteger(d) && d >= 1 && d <= MAX_DURATION_DAYS ? d : null,
+      count: Number.isInteger(c) && c >= 1 && c <= 6 ? c : null,
+    });
+    if (items.length >= 6) break;
+  }
+
+  return {
+    drug_name: items[0]?.drug_name ?? null,
+    items,
+  };
+}
+
+function normalizeMfdsKey(rawKey) {
+  const trimmed = String(rawKey ?? '').trim();
+  if (!trimmed) return '';
+  // 공공데이터포털 Encoding 키(% 포함)를 넣은 경우 이중 인코딩 방지
+  if (/%[0-9A-Fa-f]{2}/.test(trimmed)) {
+    try {
+      return decodeURIComponent(trimmed);
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
+function cleanDrugText(raw) {
+  if (raw == null) return null;
+  const cleaned = String(raw)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return cleaned || null;
+}
+
+function buildDrugSearchCandidates(drugName) {
+  const base = String(drugName ?? '').trim();
+  if (!base) return [];
+  const candidates = [base];
+
+  // 괄호·용량 표기 제거 (예: "메트포르민정 500mg" -> "메트포르민정")
+  const stripped = base
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b\d+(\.\d+)?\s*(mg|mcg|g|ml|mL|iu|IU|%|정|캡슐|포|밀리그램|그램)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (stripped && !candidates.includes(stripped)) candidates.push(stripped);
+
+  const firstToken = stripped.split(' ')[0]?.trim();
+  if (firstToken && firstToken.length >= 2 && !candidates.includes(firstToken)) {
+    candidates.push(firstToken);
+  }
+  return candidates;
+}
+
+async function queryMfdsList(serviceKey, itemName, numOfRows = 1) {
+  const params = new URLSearchParams({
+    serviceKey,
+    itemName,
+    type: 'json',
+    pageNo: '1',
+    numOfRows: String(numOfRows),
+  });
+  const res = await fetch(`${MFDS_URL}?${params.toString()}`);
+  if (!res.ok) {
+    console.warn(`[MFDS] HTTP ${res.status} for itemName="${itemName}"`);
+    return [];
+  }
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    const errMatch = /<returnAuthMsg>([^<]+)<\/returnAuthMsg>/.exec(text);
+    console.warn(`[MFDS] Non-JSON response: ${errMatch ? errMatch[1] : 'parse_error'}`);
+    return [];
+  }
+  const resultCode = json?.header?.resultCode;
+  if (resultCode && resultCode !== '00') {
+    console.warn(`[MFDS] API error code=${resultCode} msg=${json?.header?.resultMsg || ''}`);
+    return [];
+  }
+  const items = json?.body?.items;
+  if (Array.isArray(items)) return items;
+  if (Array.isArray(items?.item)) return items.item;
+  if (items?.item) return [items.item];
+  return [];
+}
+
+function mapMfdsItem(it) {
+  return {
+    item_name: cleanDrugText(it.itemName),
+    entp_name: cleanDrugText(it.entpName),
+    item_image: it.itemImage ? String(it.itemImage).trim() : null,
+    efcy: cleanDrugText(it.efcyQesitm),
+    use_method: cleanDrugText(it.useMethodQesitm),
+    atpn_warn: cleanDrugText(it.atpnWarnQesitm),
+    atpn: cleanDrugText(it.atpnQesitm),
+    intrc: cleanDrugText(it.intrcQesitm),
+    se: cleanDrugText(it.seQesitm),
+  };
+}
+
+// 식약처에서 약 이름으로 첫 번째 결과를 찾는다 (용량/공백 제거 폴백 포함)
 async function fetchDrugInfo(drugName) {
-  const key = process.env.MFDS_SERVICE_KEY;
+  const key = normalizeMfdsKey(process.env.MFDS_SERVICE_KEY);
   if (!key) return null;
   try {
-    const params = new URLSearchParams({
-      ServiceKey: key,
-      itemName: drugName,
-      type: 'json',
-      pageNo: '1',
-      numOfRows: '1',
-    });
-    const res = await fetch(`${MFDS_URL}?${params.toString()}`);
-    if (!res.ok) return null;
-    const json = await res.json();
-    const items = json?.body?.items;
-    const list = Array.isArray(items)
-      ? items
-      : Array.isArray(items?.item)
-        ? items.item
-        : items?.item
-          ? [items.item]
-          : [];
-    const it = list[0];
-    if (!it) return null;
-    return {
-      item_name: it.itemName ?? null,
-      efcy: it.efcyQesitm ?? null,
-      use_method: it.useMethodQesitm ?? null,
-      atpn_warn: it.atpnWarnQesitm ?? null,
-      atpn: it.atpnQesitm ?? null,
-      intrc: it.intrcQesitm ?? null,
-      se: it.seQesitm ?? null,
-    };
-  } catch {
+    for (const candidate of buildDrugSearchCandidates(drugName)) {
+      const list = await queryMfdsList(key, candidate, 1);
+      if (list.length > 0) {
+        return mapMfdsItem(list[0]);
+      }
+    }
     return null;
+  } catch (err) {
+    console.warn('[MFDS] fetch error:', err.code || err.message);
+    return null;
+  }
+}
+
+// 식약처 약품 검색 (최대 10건)
+async function searchDrugInfoList(query) {
+  const key = normalizeMfdsKey(process.env.MFDS_SERVICE_KEY);
+  if (!key) return { configured: false, items: [] };
+  const trimmed = String(query ?? '').trim();
+  if (!trimmed) return { configured: true, items: [] };
+  try {
+    for (const candidate of buildDrugSearchCandidates(trimmed)) {
+      const list = await queryMfdsList(key, candidate, 10);
+      if (list.length > 0) {
+        return { configured: true, items: list.map(mapMfdsItem) };
+      }
+    }
+    return { configured: true, items: [] };
+  } catch (err) {
+    console.warn('[MFDS] search error:', err.code || err.message);
+    return { configured: true, items: [] };
   }
 }
 
@@ -220,6 +418,22 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     }
   });
 
+  // 식약처 약품 실시간 검색 (e약은요)
+  router.get('/api/medications/search', async (req, res, next) => {
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 1) return fail(res, 400, '검색할 약 이름을 입력해 주세요.');
+    if (q.length > 60) return fail(res, 400, '검색어는 60자 이내로 입력해 주세요.');
+    try {
+      const result = await searchDrugInfoList(q);
+      if (!result.configured) {
+        return fail(res, 503, '식약처 API 키가 설정되지 않았습니다.');
+      }
+      return ok(res, result.items);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // 약 정보 (식약처)
   router.get('/api/medications/:id/info', async (req, res, next) => {
     try {
@@ -232,13 +446,27 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     }
   });
 
-  // TODO(시연용 임시 구현): 약봉투·처방전 OCR — 시연용 샘플 약품명 반환
-  router.post('/api/medications/ocr', (req, res) => {
-    if (!req.body?.image_base64) return fail(res, 400, '사진이 필요합니다.');
-    return ok(res, { drug_name: '메트포르민정 500mg' });
+  // 처방전 · 약봉투 OCR (Gemini Vision 연동)
+  router.post('/api/medications/ocr', async (req, res) => {
+    const image = req.body?.image_base64;
+    if (!image) return fail(res, 400, '사진이 필요합니다.');
+    try {
+      const result = await ocrPrescriptionImage(image);
+      if (!result.drug_name || result.items.length === 0) {
+        return fail(
+          res,
+          422,
+          '사진에서 약 이름을 찾지 못했어요. 처방전이나 약봉투 글자가 잘 보이게 다시 촬영해 주세요.',
+        );
+      }
+      return ok(res, result);
+    } catch (err) {
+      console.error('[medications/ocr] AI 인식 실패:', err.message);
+      return fail(res, 502, '처방전 인식에 실패했어요. 잠시 후 다시 시도하거나 직접 입력해 주세요.');
+    }
   });
 
-  // TODO(시연용 임시 구현): 처방전 QR 인식 — 텍스트/JSON에서 약품명 추출 또는 샘플 반환
+  // 처방전 QR 인식 — 텍스트/JSON에서 약품명 추출
   router.post('/api/medications/qr', (req, res) => {
     const raw = String(req.body?.qr_data ?? '').trim();
     if (!raw) return fail(res, 400, 'QR 내용이 필요합니다.');
@@ -252,7 +480,7 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     return ok(res, { drug_name: drugName });
   });
 
-  // AR 사진 판별 (M-03-1) — 시연용 임시 일치율로 dose_token 발급
+  // AR 사진 판별 (M-03-1) — Gemini Vision 판별 후 dose_token 발급
   router.post('/api/medications/:id/verify', async (req, res, next) => {
     const image = req.body?.image_base64;
     if (!image) return fail(res, 400, '사진이 필요합니다.');
@@ -260,18 +488,23 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
       const med = await findOwnMedication(pool, req.userId, Number(req.params.id));
       if (!med) return fail(res, 404, '약을 찾을 수 없습니다.');
 
-      const rate = await matchPill(image, med);
-      if (rate === null) return fail(res, 501, 'AR 판별 기능은 아직 준비 중입니다.');
+      const verified = await matchPill(image, med);
+      if (!verified) return fail(res, 502, 'AI 사진 판별에 실패했어요. 다시 촬영해 주세요.');
 
-      const matched = rate >= 50;
+      const matched = verified.rate >= 50;
       const doseToken = matched
         ? jwt.sign(
-            { sub: String(req.userId), medication_id: med.medication_id, rate, purpose: 'dose' },
+            { sub: String(req.userId), medication_id: med.medication_id, rate: verified.rate, purpose: 'dose' },
             jwtSecret,
             { expiresIn: DOSE_TOKEN_TTL },
           )
         : null;
-      return ok(res, { matched, match_rate: rate, dose_token: doseToken });
+      return ok(res, {
+        matched,
+        match_rate: verified.rate,
+        dose_token: doseToken,
+        reason: verified.reason,
+      });
     } catch (err) {
       return next(err);
     }

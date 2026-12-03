@@ -12,6 +12,8 @@ import {
   View,
 } from 'react-native';
 import { colors, sizes } from '@/constants/theme';
+import { ApiError, request } from '@/lib/api';
+import { pickImageBase64 } from '@/features/insurance/components';
 import { evalBmi, getStandardWeight } from './constants';
 
 export interface ReportPreviewValues {
@@ -57,6 +59,50 @@ export default function ReportCreateModal({
   const [hba1c, setHba1c] = useState('5.8');
   const [adherence, setAdherence] = useState('94');
   const [error, setError] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
+
+  const handleScanInbody = async (source: 'camera' | 'library') => {
+    if (scanning) return;
+    setError('');
+    setScanMsg('');
+    try {
+      const b64 = await pickImageBase64(source);
+      if (!b64) return;
+      setScanning(true);
+      const res = await request<{
+        recognized: boolean;
+        height_cm: number | null;
+        weight: number | null;
+        skeletal_muscle: number | null;
+        body_fat: number | null;
+        bmi: number | null;
+      }>('/api/health/inbody/scan', {
+        method: 'POST',
+        auth: true,
+        body: { image_base64: b64 },
+      });
+      if (!res.recognized) {
+        setError('인바디 결과지 수치를 인식하지 못했어요. 직접 입력해 주세요.');
+        return;
+      }
+      if (res.height_cm) setHeightCm(String(res.height_cm));
+      if (res.weight) setWeight(String(res.weight));
+      if (res.skeletal_muscle) setMuscle(String(res.skeletal_muscle));
+      if (res.body_fat) setFat(String(res.body_fat));
+      setScanMsg('인바디 결과지 수치를 자동으로 채웠어요. 확인 후 생성해 주세요.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message === 'camera-permission'
+          ? '카메라 권한이 필요해요.'
+          : err instanceof ApiError
+            ? err.message
+            : '인바디 사진 인식에 실패했어요. 수치를 직접 입력해 주세요.',
+      );
+    } finally {
+      setScanning(false);
+    }
+  };
 
   useEffect(() => {
     if (visible && preview) {
@@ -160,6 +206,33 @@ export default function ReportCreateModal({
           </View>
 
           <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
+            <View style={styles.scanCard}>
+              <Text style={styles.scanTitle}>📷 인바디 결과지 사진으로 자동 채우기</Text>
+              <View style={styles.scanBtnRow}>
+                <Pressable
+                  onPress={() => void handleScanInbody('camera')}
+                  disabled={scanning}
+                  style={({ pressed }) => [styles.scanBtn, pressed && { opacity: 0.85 }]}
+                >
+                  <Text style={styles.scanBtnText}>사진 촬영</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handleScanInbody('library')}
+                  disabled={scanning}
+                  style={({ pressed }) => [styles.scanBtn, pressed && { opacity: 0.85 }]}
+                >
+                  <Text style={styles.scanBtnText}>앨범에서 선택</Text>
+                </Pressable>
+              </View>
+              {scanning ? (
+                <View style={styles.scanLoadingRow}>
+                  <ActivityIndicator size="small" color={colors.tealDark} />
+                  <Text style={styles.scanLoadingText}>AI가 인바디 수치를 읽고 있어요...</Text>
+                </View>
+              ) : null}
+              {scanMsg ? <Text style={styles.scanOkText}>✓ {scanMsg}</Text> : null}
+            </View>
+
             <View style={styles.row}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.label}>키 (cm)</Text>
@@ -345,4 +418,29 @@ const styles = StyleSheet.create({
   },
   submitDisabled: { backgroundColor: '#CBD5E1' },
   submitText: { fontSize: 15, fontWeight: '800', color: '#FFFFFF' },
+  scanCard: {
+    backgroundColor: '#E9F8F4',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#CBECE3',
+    marginBottom: 14,
+    gap: 8,
+  },
+  scanTitle: { fontSize: 13, fontWeight: '800', color: colors.tealDark },
+  scanBtnRow: { flexDirection: 'row', gap: 8 },
+  scanBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#99E0D0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanBtnText: { fontSize: 13, fontWeight: '700', color: colors.tealDark },
+  scanLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scanLoadingText: { fontSize: 12, fontWeight: '600', color: colors.tealDark },
+  scanOkText: { fontSize: 12, fontWeight: '700', color: '#0F766E' },
 });

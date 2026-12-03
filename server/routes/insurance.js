@@ -11,6 +11,7 @@
 // Gemini에는 이름·전화번호·생년월일 등 개인 식별 정보를 보내지 않는다 — 나이(숫자)만 보낸다 (7.3 #20, 7.4 #26).
 
 const express = require('express');
+const { callGeminiJson } = require('../lib/gemini');
 
 const INSURERS = ['삼성화재', '현대해상', 'DB손해보험', 'KB손해보험', '메리츠화재', '한화손해보험', '흥국화재', '농협손해보험'];
 const TAG_TYPES = ['DANGER', 'INFO', 'NEUTRAL'];
@@ -31,8 +32,6 @@ const CORE_COVERAGES = [
   { key: '암진단비', title: '암 진단비', words: ['암'], priority: 'MEDIUM' },
 ];
 const DUPLICATE_SAVING = { 실손: 15000, 입원일당: 18000, default: 10000 }; // 폴백: 중복 1건당 절감 예시 (7.3 #9)
-
-const GEMINI_URL = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 // ───────────────────── 유틸 ─────────────────────
 
@@ -89,29 +88,7 @@ function toBuffer(b64) {
 
 // Gemini 호출 → JSON. parts: [{text}|{inline_data}]
 async function callGemini(parts) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY missing');
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000); // 지연 대비 (7.3 #4)
-  try {
-    const res = await fetch(`${GEMINI_URL(model)}?key=${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-      }),
-    });
-    if (!res.ok) throw new Error(`gemini ${res.status}`);
-    const json = await res.json();
-    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error('gemini empty');
-    return JSON.parse(text.replace(/^```json\s*|```\s*$/g, ''));
-  } finally {
-    clearTimeout(timer);
-  }
+  return callGeminiJson(parts, { temperature: 0.2, timeoutMs: 25000 });
 }
 
 const imagePart = (buf) => ({ inline_data: { mime_type: 'image/jpeg', data: buf.toString('base64') } });

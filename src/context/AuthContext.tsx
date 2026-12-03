@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { EmergencyInfo, PublicUser } from '../../types/database';
 import { ApiError, request, setAccessToken, setUnauthorizedHandler } from '@/lib/api';
 import { clearEmergencyCache, clearToken, getStoredToken, saveEmergencyCache, saveToken } from '@/lib/auth';
+import { cancelAllDoseReminders } from '@/features/medication/notifications';
 
 // loading: 저장된 토큰 확인 중
 // locked: 유효한 토큰이 있으나 생체인증 잠금 해제 대기 (A-03-6)
@@ -38,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAccessToken(null);
-    await Promise.all([clearToken(), clearEmergencyCache()]);
+    await Promise.all([clearToken(), clearEmergencyCache(), cancelAllDoseReminders()]);
     setStatus('signedOut');
   }, []);
 
@@ -52,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setBiometricSupported(supported);
 
       if (!token) {
-        await clearEmergencyCache();
+        await Promise.all([clearEmergencyCache(), cancelAllDoseReminders()]);
         if (!cancelled) setStatus('signedOut');
         return;
       }
@@ -64,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (err instanceof ApiError && err.status === 401) {
           // 만료·무효 토큰 → 로그인 화면
           setAccessToken(null);
-          await Promise.all([clearToken(), clearEmergencyCache()]);
+          await Promise.all([clearToken(), clearEmergencyCache(), cancelAllDoseReminders()]);
           if (!cancelled) setStatus('signedOut');
           return;
         }

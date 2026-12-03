@@ -83,7 +83,13 @@ export default function Home() {
           </View>
 
           <View style={styles.headerRight}>
-            <TouchableOpacity style={styles.pointPill} activeOpacity={0.8}>
+            <TouchableOpacity
+              style={styles.pointPill}
+              activeOpacity={0.8}
+              onPress={() => router.push('/rewards?tab=history')}
+              accessibilityRole="button"
+              accessibilityLabel="보유 포인트 내역 보기"
+            >
               <Text style={styles.pointPillText}>{formattedPoints}P</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -200,17 +206,26 @@ export default function Home() {
         <View style={styles.rewardCard}>
           <View style={styles.rewardHeader}>
             <Text style={styles.rewardTitle}>오늘의 건강 리워드 미션</Text>
-            <TouchableOpacity activeOpacity={0.7}>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => router.push('/rewards?tab=history')}
+              accessibilityRole="button"
+              accessibilityLabel="보유 포인트 내역 보기"
+            >
               <Text style={styles.rewardPointLink}>
                 보유 {formattedPoints} P &gt;
               </Text>
             </TouchableOpacity>
           </View>
 
-          <View style={styles.missionItem}>
+          <TouchableOpacity
+            style={styles.missionItem}
+            activeOpacity={0.8}
+            onPress={() => router.push('/medication')}
+          >
             <Text style={styles.missionItemText}>오전 복약 완료 (달성)</Text>
             <Text style={styles.missionDoneText}>+10P 적립됨</Text>
-          </View>
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.missionItem}
@@ -223,7 +238,13 @@ export default function Home() {
             <Text style={styles.missionActionText}>+10P 받기</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.rewardStoreBtn} activeOpacity={0.85}>
+          <TouchableOpacity
+            style={styles.rewardStoreBtn}
+            activeOpacity={0.85}
+            onPress={() => router.push('/rewards')}
+            accessibilityRole="button"
+            accessibilityLabel="포인트 지갑 및 리워드 스토어 바로가기"
+          >
             <Text style={styles.rewardStoreBtnText}>
               포인트 지갑 · 리워드 스토어 바로가기
             </Text>

@@ -1,23 +1,38 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { BackHeader, ErrorText, PrimaryButton, Screen } from '@/components/ui';
+import { BackHeader, ErrorText, FieldLabel, Input, PrimaryButton, Screen } from '@/components/ui';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError } from '@/lib/api';
-import { addSupplementDocuments, fetchClaim } from '@/features/claim/api';
+import { addSupplementDocuments, deleteUploadedDoc, fetchClaim } from '@/features/claim/api';
 import { PrivacyNote } from '@/features/claim/components';
 import { DOC_TYPE_LABEL, claimColors, formatWon } from '@/features/claim/constants';
 import DocumentCapture from '@/features/claim/DocumentCapture';
-import type { AttachedDoc, Claim, DocType } from '@/features/claim/types';
+import type { AttachedDoc, Claim, ClaimDocument, DocType } from '@/features/claim/types';
 
-// 보완 서류 등록 — C-02-2, C-02-5
+// 보완 서류 등록 및 청구 내용 수정 — 반려/보완요청(SUP) 상태에서만 활성화
 const SUPPLEMENT_TYPES: DocType[] = ['DETAIL', 'PRESCRIPTION', 'RECEIPT'];
 
 export default function ClaimSupplement() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const claimId = Number(id);
   const [claim, setClaim] = useState<Claim | null>(null);
+  const [keptDocs, setKeptDocs] = useState<ClaimDocument[]>([]);
   const [docs, setDocs] = useState<AttachedDoc[]>([]);
+  const [facility, setFacility] = useState('');
+  const [amount, setAmount] = useState('');
+  const [detail, setDetail] = useState('');
   const [captureOpen, setCaptureOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -25,7 +40,13 @@ export default function ClaimSupplement() {
 
   useEffect(() => {
     fetchClaim(claimId)
-      .then(setClaim)
+      .then((c) => {
+        setClaim(c);
+        setKeptDocs(c.document_urls ?? []);
+        setFacility(c.facility_name ?? '');
+        setAmount(String(c.claim_amount ?? ''));
+        setDetail(c.claim_detail ?? '');
+      })
       .catch(() => setError('청구 정보를 불러오지 못했습니다.'));
   }, [claimId]);
 
@@ -34,14 +55,36 @@ export default function ClaimSupplement() {
     else router.replace({ pathname: '/claim', params: { tab: 'history' } });
   };
 
+  const handleRemoveNewDoc = (index: number) => {
+    const target = docs[index];
+    setDocs((list) => list.filter((_, j) => j !== index));
+    if (target?.url) {
+      void deleteUploadedDoc(target.url).catch(() => {});
+    }
+  };
+
+  const amountNum = Number(amount.replace(/\D/g, ''));
+  const totalDocs = keptDocs.length + docs.length;
+  const canSubmit =
+    claim?.claim_status === 'SUP' &&
+    totalDocs > 0 &&
+    facility.trim().length > 0 &&
+    amountNum > 0;
+
   const submit = async () => {
-    if (docs.length === 0 || saving) return;
+    if (!canSubmit || saving) return;
     setSaving(true);
     setError('');
     try {
       await addSupplementDocuments(
         claimId,
         docs.map(({ type, url }) => ({ type, url })),
+        {
+          keep_document_urls: keptDocs.map((d) => d.url),
+          facility_name: facility.trim(),
+          claim_amount: amountNum,
+          claim_detail: detail.trim(),
+        },
       );
       setDoneOpen(true);
     } catch (err) {
@@ -53,51 +96,119 @@ export default function ClaimSupplement() {
 
   return (
     <Screen>
-      <BackHeader title="서류 보완 등록" sub="요청받은 서류를 촬영하거나 앨범에서 골라 주세요" onBack={leave} />
-      <ScrollView contentContainerStyle={s.body}>
-        {!claim && !error ? <ActivityIndicator color={colors.teal} style={{ marginTop: 32 }} /> : null}
+      <BackHeader
+        title="서류 보완 · 내용 수정"
+        sub="반려된 청구의 서류를 보완하거나 내용을 수정해 재제출해요"
+        onBack={leave}
+      />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+          {!claim && !error ? <ActivityIndicator color={colors.teal} style={{ marginTop: 32 }} /> : null}
 
-        {claim ? (
-          <View style={s.card}>
-            <Text style={s.facility}>{claim.facility_name}</Text>
-            <Text style={s.amount}>{formatWon(claim.claim_amount)}</Text>
-            {claim.supplement_reason ? <Text style={s.reason}>사유: {claim.supplement_reason}</Text> : null}
-          </View>
-        ) : null}
+          {claim ? (
+            <View style={s.card}>
+              <Text style={s.facility}>{claim.facility_name}</Text>
+              <Text style={s.amount}>{formatWon(claim.claim_amount)}</Text>
+              {claim.supplement_reason ? <Text style={s.reason}>사유: {claim.supplement_reason}</Text> : null}
+            </View>
+          ) : null}
 
-        <Pressable
-          onPress={() => setCaptureOpen(true)}
-          accessibilityRole="button"
-          style={({ pressed }) => [s.add, pressed && { opacity: 0.85 }]}
-        >
-          <Text style={s.addText}>+ 보완 서류 추가하기</Text>
-        </Pressable>
-        <PrivacyNote />
+          {claim ? (
+            <View style={s.editBox}>
+              <Text style={s.sectionTitle}>청구 내용 수정</Text>
 
-        {docs.map((d, i) => (
-          <View key={d.url} style={s.docRow}>
-            <Image source={{ uri: d.preview }} style={s.thumb} />
-            <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]}</Text>
-            <Pressable
-              onPress={() => setDocs((list) => list.filter((_, j) => j !== i))}
-              accessibilityRole="button"
-              hitSlop={8}
-              style={s.remove}
-            >
-              <Text style={s.removeText}>빼기</Text>
-            </Pressable>
-          </View>
-        ))}
+              <View style={s.field}>
+                <FieldLabel>병원 · 약국 이름</FieldLabel>
+                <Input
+                  value={facility}
+                  onChangeText={setFacility}
+                  placeholder="예: 서울내과의원"
+                  maxLength={100}
+                />
+              </View>
 
-        <ErrorText>{error}</ErrorText>
-        <PrimaryButton
-          label="보완 서류 제출하기"
-          onPress={submit}
-          disabled={docs.length === 0 || claim?.claim_status !== 'SUP'}
-          loading={saving}
-          style={{ marginTop: 16 }}
-        />
-      </ScrollView>
+              <View style={s.field}>
+                <FieldLabel>청구 금액</FieldLabel>
+                <View>
+                  <Input
+                    value={amount ? Number(amount.replace(/\D/g, '')).toLocaleString('ko-KR') : ''}
+                    onChangeText={(t) => setAmount(t.replace(/\D/g, '').slice(0, 9))}
+                    placeholder="0"
+                    keyboardType="number-pad"
+                    style={{ paddingRight: 48 }}
+                  />
+                  <Text style={s.unit}>원</Text>
+                </View>
+              </View>
+
+              <View style={s.field}>
+                <FieldLabel>진료 내역</FieldLabel>
+                <Input
+                  value={detail}
+                  onChangeText={setDetail}
+                  placeholder="예: 외래 진료비 / 약제비"
+                  maxLength={200}
+                />
+              </View>
+            </View>
+          ) : null}
+
+          {keptDocs.length > 0 ? (
+            <View style={{ marginTop: 18 }}>
+              <Text style={s.sectionTitle}>기존 첨부 서류 ({keptDocs.length}장)</Text>
+              {keptDocs.map((d, i) => (
+                <View key={`${d.url}-${i}`} style={s.docRow}>
+                  <View style={s.docBadge}>
+                    <Text style={s.docBadgeText}>기존</Text>
+                  </View>
+                  <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]}</Text>
+                  <Pressable
+                    onPress={() => setKeptDocs((list) => list.filter((_, j) => j !== i))}
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    style={s.remove}
+                  >
+                    <Text style={s.removeText}>빼기</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          <Pressable
+            onPress={() => setCaptureOpen(true)}
+            accessibilityRole="button"
+            style={({ pressed }) => [s.add, pressed && { opacity: 0.85 }]}
+          >
+            <Text style={s.addText}>+ 보완 서류 추가하기</Text>
+          </Pressable>
+          <PrivacyNote />
+
+          {docs.map((d, i) => (
+            <View key={d.url} style={s.docRow}>
+              <Image source={{ uri: d.preview }} style={s.thumb} />
+              <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]} (신규)</Text>
+              <Pressable
+                onPress={() => handleRemoveNewDoc(i)}
+                accessibilityRole="button"
+                hitSlop={8}
+                style={s.remove}
+              >
+                <Text style={s.removeText}>빼기</Text>
+              </Pressable>
+            </View>
+          ))}
+
+          <ErrorText>{error}</ErrorText>
+          <PrimaryButton
+            label="수정 · 보완 서류 재제출하기"
+            onPress={submit}
+            disabled={!canSubmit}
+            loading={saving}
+            style={{ marginTop: 18 }}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <DocumentCapture
         visible={captureOpen}
@@ -109,7 +220,7 @@ export default function ClaimSupplement() {
       <Modal visible={doneOpen} transparent animationType="fade" onRequestClose={() => setDoneOpen(false)}>
         <View style={s.backdrop}>
           <View style={s.modalCard}>
-            <Text style={s.modalTitle}>보완 서류가 제출되었습니다</Text>
+            <Text style={s.modalTitle}>수정 · 보완 서류가 제출되었습니다</Text>
             <Text style={s.modalBody}>다시 심사 중 상태로 바뀌었어요.</Text>
             <PrimaryButton
               label="확인"
@@ -138,6 +249,10 @@ const s = StyleSheet.create({
   facility: { fontSize: 19, fontWeight: '700', color: colors.ink },
   amount: { marginTop: 4, fontSize: 17, fontWeight: '700', color: colors.ink2 },
   reason: { marginTop: 8, fontSize: 15, fontWeight: '700', color: claimColors.red },
+  editBox: { marginTop: 20 },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.ink, marginBottom: 10 },
+  field: { marginBottom: 14 },
+  unit: { position: 'absolute', right: 18, top: 16, fontSize: 17, fontWeight: '700', color: colors.ink3 },
   add: {
     marginTop: 20,
     minHeight: 60,
@@ -160,6 +275,13 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.line,
   },
+  docBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#E6F7F2',
+  },
+  docBadgeText: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
   thumb: { width: 56, height: 56, borderRadius: 8, backgroundColor: colors.field },
   docLabel: { flex: 1, fontSize: 16, fontWeight: '600', color: colors.ink2 },
   remove: { minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center' },

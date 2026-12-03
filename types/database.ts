@@ -127,6 +127,21 @@ export interface RewardLog {
   processed_at: string; // DATETIME
 }
 
+// 6-1. 리워드 쿠폰 보관함 테이블 (reward_coupons)
+export interface RewardCoupon {
+  coupon_id: number;
+  user_id: number;
+  item_id: string;
+  item_name: string;
+  category: string;
+  points_spent: number;
+  barcode_code: string;
+  status: "ACTIVE" | "USED";
+  expires_at: string; // DATE ('YYYY-MM-DD')
+  created_at: string; // DATETIME
+  used_at?: string | null; // DATETIME
+}
+
 // 7. 처방약등록 테이블 (medications)
 export interface Medication {
   medication_id: number;

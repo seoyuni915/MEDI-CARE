@@ -7,6 +7,7 @@ const cors = require("cors");
 const mysql = require("mysql2/promise");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const { callGeminiJson } = require("./lib/gemini");
 
 const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || "medicare-jwt-secret-key-2026";
@@ -407,6 +408,112 @@ app.get("/api/users/me/emergency", requireAuth, async (req, res, next) => {
   }
 });
 
+// 내 프로필 · 응급 의료정보 · 보호자 · 연동 설정 수정 (P-01)
+app.put("/api/users/me/profile", requireAuth, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const updates = [];
+    const params = [];
+
+    if (Object.prototype.hasOwnProperty.call(body, "name")) {
+      const name = String(body.name ?? "").trim();
+      if (!name || name.length > 50) {
+        return fail(res, 400, "이름은 1~50자 이내로 입력해 주세요.");
+      }
+      updates.push("name = ?");
+      params.push(name);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "blood_type")) {
+      const bt = trimOrNull(body.blood_type);
+      if (bt && !BLOOD_TYPES.includes(bt)) {
+        return fail(res, 400, "올바른 혈액형을 선택해 주세요.");
+      }
+      updates.push("blood_type = ?");
+      params.push(bt);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "allergy")) {
+      const allergy = trimOrNull(body.allergy);
+      if (allergy && allergy.length > 255) {
+        return fail(res, 400, "알러지 정보는 255자 이내로 입력해 주세요.");
+      }
+      updates.push("allergy = ?");
+      params.push(allergy);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "managed_disease")) {
+      const disease = trimOrNull(body.managed_disease);
+      if (disease && disease.length > 255) {
+        return fail(res, 400, "기저질환 정보는 255자 이내로 입력해 주세요.");
+      }
+      updates.push("managed_disease = ?");
+      params.push(disease);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "guardian_name")) {
+      const gName = trimOrNull(body.guardian_name);
+      if (gName && gName.length > 50) {
+        return fail(res, 400, "보호자 성함은 50자 이내로 입력해 주세요.");
+      }
+      updates.push("guardian_name = ?");
+      params.push(gName);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "guardian_relation")) {
+      const gRel = trimOrNull(body.guardian_relation);
+      if (gRel && gRel.length > 30) {
+        return fail(res, 400, "보호자 관계는 30자 이내로 입력해 주세요.");
+      }
+      updates.push("guardian_relation = ?");
+      params.push(gRel);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "guardian_phone")) {
+      const rawPhone = String(body.guardian_phone ?? "").trim();
+      if (!rawPhone) {
+        updates.push("guardian_phone = NULL");
+      } else {
+        const digits = digitsOnly(rawPhone);
+        if (!isPhone(digits)) {
+          return fail(res, 400, "보호자 연락처는 숫자 10~11자리로 입력해 주세요.");
+        }
+        updates.push("guardian_phone = ?");
+        params.push(digits);
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "guardian_alert_yn")) {
+      updates.push("guardian_alert_yn = ?");
+      params.push(body.guardian_alert_yn ? 1 : 0);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "emr_linked")) {
+      updates.push("emr_linked = ?");
+      params.push(body.emr_linked ? 1 : 0);
+    }
+
+    if (updates.length === 0) {
+      return fail(res, 400, "변경할 항목이 없습니다.");
+    }
+
+    params.push(req.userId);
+    await pool.query(
+      `UPDATE users SET ${updates.join(", ")}, updated_at = NOW() WHERE user_id = ?`,
+      params,
+    );
+
+    const [rows] = await pool.query(
+      `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE user_id = ?`,
+      [req.userId],
+    );
+    if (rows.length === 0) return fail(res, 401, "사용자를 찾을 수 없습니다.");
+    return ok(res, rows[0]);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // 홈 — GET /api/home (ID는 토큰에서 추출)
 app.get("/api/home", requireAuth, async (req, res, next) => {
   try {
@@ -745,6 +852,22 @@ async function ensureHealthSchema() {
          '중복 특약 정리·보험료 절감', 'https://store.meritzfire.com')
       `);
     }
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS reward_coupons (
+        coupon_id    BIGINT AUTO_INCREMENT PRIMARY KEY,
+        user_id      BIGINT       NOT NULL,
+        item_id      VARCHAR(50)  NOT NULL,
+        item_name    VARCHAR(120) NOT NULL,
+        category     VARCHAR(30)  NOT NULL,
+        points_spent INT          NOT NULL,
+        barcode_code VARCHAR(32)  NOT NULL,
+        status       VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
+        expires_at   DATE         NOT NULL,
+        created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        used_at      DATETIME     NULL,
+        INDEX idx_reward_coupons_user (user_id, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
   } catch (err) {
     console.warn("건강 탭 스키마 자동 확인 경고:", err.code || err.message);
   }
@@ -953,6 +1076,127 @@ app.get("/api/health/summary", requireAuth, async (req, res, next) => {
     });
   } catch (err) {
     return next(err);
+  }
+});
+
+// 식단 사진 AI 칼로리 분석 (Gemini Vision)
+app.post("/api/health/diets/scan", requireAuth, async (req, res) => {
+  const raw = String(req.body?.image_base64 ?? "").trim();
+  if (!raw) return fail(res, 400, "음식 사진이 필요합니다.");
+
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(raw);
+  const imagePart = m
+    ? { inline_data: { mime_type: m[1], data: m[2] } }
+    : { inline_data: { mime_type: "image/jpeg", data: raw } };
+
+  const prompt = `당신은 한국 시니어 건강관리 앱의 AI 영양사입니다.
+첨부된 사진 속 음식을 분석해 메뉴 이름, 예상 총 칼로리(kcal), 탄수화물·단백질·지방 요약 메모를 추정하세요.
+음식이 전혀 보이지 않으면 recognized를 false로 반환하세요.
+
+아래 JSON만 출력하세요:
+{
+  "recognized": boolean,
+  "menu_summary": "음식 메뉴 요약 (예: 잡곡밥·된장국·고등어구이, 40자 이내)",
+  "intake_kcal": 정수 (1~3000, 모르면 null),
+  "nutrition_info": "탄 XXg · 단 XXg · 지 XXg (40자 이내, 모르면 null)"
+}`;
+
+  try {
+    const parsed = await callGeminiJson([{ text: prompt }, imagePart], {
+      temperature: 0.1,
+      timeoutMs: 25000,
+    });
+    const recognized =
+      Boolean(parsed?.recognized) &&
+      typeof parsed?.menu_summary === "string" &&
+      parsed.menu_summary.trim().length > 0;
+    if (!recognized) {
+      return ok(res, {
+        recognized: false,
+        menu_summary: null,
+        intake_kcal: null,
+        nutrition_info: null,
+      });
+    }
+    const kcal = Math.round(Number(parsed.intake_kcal));
+    return ok(res, {
+      recognized: true,
+      menu_summary: parsed.menu_summary.trim().slice(0, 100),
+      intake_kcal:
+        Number.isFinite(kcal) && kcal > 0 && kcal <= 5000 ? kcal : null,
+      nutrition_info:
+        typeof parsed.nutrition_info === "string"
+          ? parsed.nutrition_info.trim().slice(0, 120) || null
+          : null,
+    });
+  } catch (err) {
+    console.error("[health/diets/scan] AI 분석 실패:", err.message);
+    return fail(
+      res,
+      502,
+      "음식 사진 분석에 실패했어요. 직접 입력하거나 다시 시도해 주세요.",
+    );
+  }
+});
+
+// 인바디 결과지 사진 OCR (Gemini Vision)
+app.post("/api/health/inbody/scan", requireAuth, async (req, res) => {
+  const raw = String(req.body?.image_base64 ?? "").trim();
+  if (!raw) return fail(res, 400, "인바디 결과지 사진이 필요합니다.");
+
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(raw);
+  const imagePart = m
+    ? { inline_data: { mime_type: m[1], data: m[2] } }
+    : { inline_data: { mime_type: "image/jpeg", data: raw } };
+
+  const prompt = `이 이미지는 한국 인바디(InBody) 또는 체성분 측정 결과지입니다.
+사진에서 신장(cm), 체중(kg), 골격근량(kg), 체지방량(kg), BMI 수치를 추출하세요.
+인바디/체성분 결과지가 아니거나 수치를 하나도 못 읽으면 recognized를 false로 반환하세요.
+
+아래 JSON만 출력하세요:
+{
+  "recognized": boolean,
+  "height_cm": 숫자 또는 null (100~250),
+  "weight": 숫자 또는 null (20~300),
+  "skeletal_muscle": 숫자 또는 null (5~100),
+  "body_fat": 숫자 또는 null (1~150),
+  "bmi": 숫자 또는 null (10~60)
+}`;
+
+  try {
+    const parsed = await callGeminiJson([{ text: prompt }, imagePart], {
+      temperature: 0,
+      timeoutMs: 25000,
+    });
+    const toNum = (v, min, max) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= min && n <= max
+        ? Number(n.toFixed(1))
+        : null;
+    };
+    const height_cm = toNum(parsed?.height_cm, 100, 250);
+    const weight = toNum(parsed?.weight, 20, 300);
+    const skeletal_muscle = toNum(parsed?.skeletal_muscle, 5, 100);
+    const body_fat = toNum(parsed?.body_fat, 1, 150);
+    const bmi = toNum(parsed?.bmi, 10, 60);
+    const hasAny = Boolean(
+      height_cm || weight || skeletal_muscle || body_fat || bmi,
+    );
+    return ok(res, {
+      recognized: Boolean(parsed?.recognized) && hasAny,
+      height_cm,
+      weight,
+      skeletal_muscle,
+      body_fat,
+      bmi,
+    });
+  } catch (err) {
+    console.error("[health/inbody/scan] AI 분석 실패:", err.message);
+    return fail(
+      res,
+      502,
+      "인바디 결과지 인식에 실패했어요. 수치를 직접 입력해 주세요.",
+    );
   }
 });
 
@@ -1729,6 +1973,14 @@ app.use(
 // ───────────────────── 보험 진단 · 맞춤 상품 (I-01 ~ I-02) ─────────────────────
 app.use(
   require("./routes/insurance")({
+    pool,
+    requireAuth,
+  }),
+);
+
+// ───────────────────── 리워드 스토어 · 포인트 지갑 (R-02, H-03) ─────────────────────
+app.use(
+  require("./routes/rewards")({
     pool,
     requireAuth,
   }),

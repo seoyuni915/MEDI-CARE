@@ -23,6 +23,12 @@ export const fetchMonthLogs = (month: string) =>
 export const fetchDrugInfo = (medicationId: number) =>
   request<DrugInfo | null>(`/api/medications/${medicationId}/info`, { auth: true });
 
+export const searchDrugs = (query: string) =>
+  request<DrugInfo[]>(
+    `/api/medications/search?q=${encodeURIComponent(query.trim())}`,
+    { auth: true },
+  );
+
 export const createMedication = (body: {
   drug_name: string;
   dose_time: string;

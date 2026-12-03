@@ -12,6 +12,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const sharp = require('sharp');
+const { callGeminiJson } = require('../lib/gemini');
 
 const STATUSES = ['REQ', 'REV', 'SUP', 'COM']; // 접수 · 심사중 · 서류보완 · 지급완료
 const DOC_TYPES = ['RECEIPT', 'PRESCRIPTION', 'DETAIL']; // 영수증 · 처방전 · 세부내역서
@@ -22,8 +23,6 @@ const REWARD_CATEGORY = 'INSURANCE_CLAIM'; // 실비 보험 청구 (PRD #32)
 const RECENT_LIMIT = 20;
 const UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'claims');
 const URL_PREFIX = '/uploads/claims/';
-
-const GEMINI_URL = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 // ───────────────────── 유틸 ─────────────────────
 
@@ -80,27 +79,13 @@ const PROMPT = `이 이미지는 한국 병원·약국의 진료비 영수증, �
 }`;
 
 async function analyzeDocument(jpegBuffer) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY missing');
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-
-  const res = await fetch(`${GEMINI_URL(model)}?key=${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [{ text: PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: jpegBuffer.toString('base64') } }],
-        },
-      ],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0 },
-    }),
-  });
-  if (!res.ok) throw new Error(`gemini ${res.status}`);
-  const json = await res.json();
-  const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('gemini empty');
-  const parsed = JSON.parse(text.replace(/^```json\s*|```\s*$/g, ''));
+  const parsed = await callGeminiJson(
+    [
+      { text: PROMPT },
+      { inline_data: { mime_type: 'image/jpeg', data: jpegBuffer.toString('base64') } },
+    ],
+    { temperature: 0 },
+  );
 
   const amount = Number(String(parsed.claim_amount ?? '').replace(/[^\d]/g, ''));
   const boxes = Array.isArray(parsed.rrn_boxes)
@@ -140,11 +125,28 @@ async function applyMask(jpeg, boxes) {
 }
 
 // 마스킹된 이미지만 디스크에 저장 (원본은 저장하지 않음)
+// 파일명: {유저번호}_{YYYYMMDD}_{HHmmss}_{서류종류}_{랜덤6자}.jpg
 async function saveMasked(userId, type, jpeg) {
   await fs.mkdir(UPLOAD_DIR, { recursive: true });
-  const name = `${userId}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${type.toLowerCase()}.jpg`;
+  const now = kst();
+  const ymd = now.date.replace(/-/g, '');
+  const hms = now.time.replace(/:/g, '');
+  const rand = crypto.randomBytes(3).toString('hex');
+  const name = `${userId}_${ymd}_${hms}_${type.toLowerCase()}_${rand}.jpg`;
   await fs.writeFile(path.join(UPLOAD_DIR, name), jpeg);
   return `${URL_PREFIX}${name}`;
+}
+
+async function safeUnlinkOwnUpload(userId, url) {
+  if (typeof url !== 'string' || !url.startsWith(`${URL_PREFIX}${userId}_`)) return false;
+  const name = path.basename(url);
+  if (name !== url.slice(URL_PREFIX.length)) return false;
+  try {
+    await fs.unlink(path.join(UPLOAD_DIR, name));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // 이 사용자가 올린 마스킹 서류인지 확인
@@ -227,6 +229,31 @@ module.exports = function claimRoutes({ pool, requireAuth }) {
       const masked = await applyMask(jpeg, boxes.map((b) => b.map(Number)));
       const url = await saveMasked(req.userId, type, masked);
       return ok(res, { masked: true, document: { type, url }, preview_base64: masked.toString('base64') });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // 미접수 임시 업로드 서류 삭제 ('빼기' 버튼 연동 — 본인 파일 & DB 미참조 파일만 삭제)
+  router.delete('/api/claims/uploads', requireAuth, async (req, res, next) => {
+    const url = String(req.body?.url ?? req.query?.url ?? '').trim();
+    if (!url || !url.startsWith(`${URL_PREFIX}${req.userId}_`)) {
+      return fail(res, 400, '삭제할 서류 경로가 올바르지 않습니다.');
+    }
+    const name = path.basename(url);
+    if (name !== url.slice(URL_PREFIX.length)) {
+      return fail(res, 400, '잘못된 파일 경로입니다.');
+    }
+    try {
+      const [refs] = await pool.query(
+        'SELECT claim_id FROM insurance_claims WHERE user_id = ? AND document_urls LIKE ? LIMIT 1',
+        [req.userId, `%${name}%`],
+      );
+      if (refs.length > 0) {
+        return fail(res, 409, '이미 접수된 청구에 연결된 서류는 삭제할 수 없습니다.');
+      }
+      const deleted = await safeUnlinkOwnUpload(req.userId, url);
+      return ok(res, { deleted, url });
     } catch (err) {
       return next(err);
     }
@@ -339,28 +366,183 @@ module.exports = function claimRoutes({ pool, requireAuth }) {
     }
   });
 
-  // 보완 서류 등록 (C-02-5) — 서류 추가, SUP → REV, 보완 사유 비움, 포인트 없음
+  // 청구 취소/삭제 — 접수(REQ) 또는 보완요청/반려(SUP) 상태만 가능 (심사중 REV / 지급완료 COM 불가)
+  // 삭제 시 지급됐던 +10P 회수 + 첨부 이미지 파일 정리
+  router.delete('/api/claims/:id', requireAuth, async (req, res, next) => {
+    const claimId = Number(req.params.id);
+    if (!Number.isInteger(claimId) || claimId <= 0) {
+      return fail(res, 400, '올바른 청구 번호가 아닙니다.');
+    }
+
+    const conn = await pool.getConnection();
+    let filesToDelete = [];
+    try {
+      await conn.beginTransaction();
+
+      const [rows] = await conn.query(
+        `SELECT claim_id, facility_name, claim_status, document_urls,
+                DATE_FORMAT(claimed_at, '%Y-%m-%d %H:%i:%s') AS claimed_at
+           FROM insurance_claims
+          WHERE claim_id = ? AND user_id = ?
+          FOR UPDATE`,
+        [claimId, req.userId],
+      );
+      if (rows.length === 0) {
+        await conn.rollback();
+        return fail(res, 404, '청구 내역을 찾을 수 없습니다.');
+      }
+
+      const claim = rows[0];
+      if (claim.claim_status === 'REV') {
+        await conn.rollback();
+        return fail(res, 409, '심사가 진행 중인 청구는 직접 취소할 수 없습니다.');
+      }
+      if (claim.claim_status === 'COM') {
+        await conn.rollback();
+        return fail(res, 409, '이미 지급 완료된 청구는 취소할 수 없습니다.');
+      }
+      if (claim.claim_status !== 'REQ' && claim.claim_status !== 'SUP') {
+        await conn.rollback();
+        return fail(res, 409, '현재 상태에서는 청구를 취소할 수 없습니다.');
+      }
+
+      // 이 청구 접수 시 실제로 지급된 포인트가 있는지 확인 후 회수
+      const earnDetail = `실비 보험 청구: ${claim.facility_name}`.slice(0, 200);
+      const [earnRows] = await conn.query(
+        `SELECT reward_id, point_delta
+           FROM reward_logs
+          WHERE user_id = ? AND category = ? AND point_delta > 0
+            AND processed_at = ? AND earn_detail = ?
+          LIMIT 1`,
+        [req.userId, REWARD_CATEGORY, claim.claimed_at, earnDetail],
+      );
+
+      let pointsReclaimed = 0;
+      if (earnRows.length > 0) {
+        pointsReclaimed = Number(earnRows[0].point_delta) || POINTS_PER_CLAIM;
+        const now = kst();
+        await conn.query(
+          'UPDATE users SET points = GREATEST(0, points - ?) WHERE user_id = ?',
+          [pointsReclaimed, req.userId],
+        );
+        await conn.query(
+          `INSERT INTO reward_logs (user_id, usage_detail, category, point_delta, processed_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            req.userId,
+            `실비 청구 취소 회수: ${claim.facility_name}`.slice(0, 200),
+            REWARD_CATEGORY,
+            -pointsReclaimed,
+            `${now.date} ${now.time}`,
+          ],
+        );
+      }
+
+      filesToDelete = parseDocs(claim.document_urls).map((d) => d.url);
+      await conn.query(
+        'DELETE FROM insurance_claims WHERE claim_id = ? AND user_id = ?',
+        [claimId, req.userId],
+      );
+
+      await conn.commit();
+
+      // DB 삭제 커밋 후 연결된 마스킹 이미지 파일 디스크 정리
+      await Promise.all(filesToDelete.map((url) => safeUnlinkOwnUpload(req.userId, url)));
+
+      return ok(res, {
+        deleted: true,
+        claim_id: claimId,
+        points_reclaimed: pointsReclaimed,
+      });
+    } catch (err) {
+      await conn.rollback();
+      return next(err);
+    } finally {
+      conn.release();
+    }
+  });
+
+  // 보완 서류 등록 및 청구 내용 수정 (C-02-5) — SUP(반려/보완요청) 상태에서만 가능, SUP → REV
   router.patch('/api/claims/:id/documents', requireAuth, async (req, res, next) => {
     const claimId = Number(req.params.id);
+    const body = req.body || {};
     try {
-      const docs = await validateDocs(req.userId, req.body?.documents);
-      if (!docs) return fail(res, 400, '보완 서류를 다시 올려 주세요.');
-
       const [rows] = await pool.query(
-        'SELECT claim_status, document_urls FROM insurance_claims WHERE claim_id = ? AND user_id = ?',
+        'SELECT claim_status, facility_name, claim_amount, claim_detail, document_urls FROM insurance_claims WHERE claim_id = ? AND user_id = ?',
         [claimId, req.userId],
       );
       if (rows.length === 0) return fail(res, 404, '청구를 찾을 수 없습니다.');
-      if (rows[0].claim_status !== 'SUP') return fail(res, 409, '서류 보완 요청이 있는 청구만 서류를 추가할 수 있습니다.');
+      if (rows[0].claim_status !== 'SUP') {
+        return fail(res, 409, '서류 보완(반려) 요청 상태의 청구만 수정·재제출할 수 있습니다.');
+      }
 
-      const merged = [...parseDocs(rows[0].document_urls), ...docs];
+      const existingDocs = parseDocs(rows[0].document_urls);
+      const keepUrls = Array.isArray(body.keep_document_urls)
+        ? new Set(body.keep_document_urls.map(String))
+        : null;
+      const keptDocs = keepUrls
+        ? existingDocs.filter((d) => keepUrls.has(d.url))
+        : existingDocs;
+      const removedDocs = keepUrls
+        ? existingDocs.filter((d) => !keepUrls.has(d.url))
+        : [];
+
+      const incomingDocs = Array.isArray(body.documents) ? body.documents : [];
+      let validatedNew = [];
+      if (incomingDocs.length > 0) {
+        const checked = await validateDocs(req.userId, incomingDocs);
+        if (!checked) return fail(res, 400, '보완 서류를 다시 올려 주세요.');
+        validatedNew = checked;
+      }
+
+      const merged = [...keptDocs, ...validatedNew];
+      if (merged.length === 0) {
+        return fail(res, 400, '최소 1장 이상의 서류가 필요합니다.');
+      }
+
+      // 청구 내용 수정(선택 전달 시 검증 후 반영)
+      let nextFacility = rows[0].facility_name;
+      if (Object.prototype.hasOwnProperty.call(body, 'facility_name')) {
+        const f = String(body.facility_name ?? '').trim();
+        if (!f || f.length > 100) return fail(res, 400, '병원·약국 이름을 100자 이내로 입력해 주세요.');
+        nextFacility = f;
+      }
+
+      let nextAmount = Number(rows[0].claim_amount);
+      if (Object.prototype.hasOwnProperty.call(body, 'claim_amount')) {
+        const a = Number(body.claim_amount);
+        if (!Number.isInteger(a) || a <= 0 || a > 100000000) {
+          return fail(res, 400, '청구 금액을 원 단위 숫자로 입력해 주세요.');
+        }
+        nextAmount = a;
+      }
+
+      let nextDetail = rows[0].claim_detail;
+      if (Object.prototype.hasOwnProperty.call(body, 'claim_detail')) {
+        const d = String(body.claim_detail ?? '').trim();
+        if (d.length > 200) return fail(res, 400, '진료 내역은 200자 이내로 입력해 주세요.');
+        nextDetail = d || null;
+      }
+
       await pool.query(
         `UPDATE insurance_claims
-            SET document_urls = ?, claim_status = 'REV', supplement_reason = NULL
+            SET facility_name = ?, claim_amount = ?, claim_detail = ?,
+                document_urls = ?, claim_status = 'REV', supplement_reason = NULL
           WHERE claim_id = ? AND user_id = ?`,
-        [JSON.stringify(merged), claimId, req.userId],
+        [nextFacility, nextAmount, nextDetail, JSON.stringify(merged), claimId, req.userId],
       );
-      return ok(res, { claim_id: claimId, claim_status: 'REV', document_urls: merged });
+
+      // 보완 과정에서 제거한 기존 서류 파일은 디스크에서도 정리
+      await Promise.all(removedDocs.map((d) => safeUnlinkOwnUpload(req.userId, d.url)));
+
+      return ok(res, {
+        claim_id: claimId,
+        claim_status: 'REV',
+        facility_name: nextFacility,
+        claim_amount: nextAmount,
+        claim_detail: nextDetail,
+        document_urls: merged,
+      });
     } catch (err) {
       return next(err);
     }

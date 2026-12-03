@@ -21,6 +21,7 @@ import {
   verifyPill,
 } from '@/features/medication/api';
 import { formatDoseTime } from '@/features/medication/schedule';
+import { pickImageBase64 } from '@/features/insurance/components';
 import type {
   DrugInfo,
   MedicationItem,
@@ -76,7 +77,9 @@ export default function MedicationScan() {
         setPhase('matched');
       } else {
         setPhase('failed');
-        setMessage('약을 확인하지 못했어요. 다시 비춰서 촬영해 주세요.');
+        setMessage(
+          res.reason || '약을 확인하지 못했어요. 다시 비춰서 촬영해 주세요.',
+        );
       }
     } catch (err) {
       setPhase('failed');
@@ -105,6 +108,20 @@ export default function MedicationScan() {
     } catch {
       setPhase('failed');
       setMessage('사진을 촬영하지 못했어요. 다시 시도해 주세요.');
+    }
+  };
+
+  // 앨범에서 실제 알약/약봉투 사진 선택 → Gemini AI 판별
+  const pickFromLibrary = async () => {
+    if (phase === 'checking') return;
+    setMessage('');
+    try {
+      const b64 = await pickImageBase64('library');
+      if (!b64) return;
+      await runVerify(b64);
+    } catch {
+      setPhase('failed');
+      setMessage('앨범에서 사진을 불러오지 못했어요.');
     }
   };
 
@@ -233,9 +250,9 @@ export default function MedicationScan() {
               </Pressable>
             ) : null}
 
-            {/* 시연용 빠른 촬영 버튼 */}
+            {/* 앨범에서 실제 약 사진 선택 (웹/모바일 공통 AI 판별) */}
             <Pressable
-              onPress={captureDemo}
+              onPress={pickFromLibrary}
               disabled={phase === 'checking'}
               accessibilityRole="button"
               style={[
@@ -253,11 +270,24 @@ export default function MedicationScan() {
                       : styles.demoBtnText
                   }
                 >
-                  {Platform.OS === 'web'
-                    ? '시연용 약 촬영 및 AI 판별하기'
-                    : '카메라 없이 시연용 판별 테스트'}
+                  앨범에서 알약 · 약봉투 사진 선택 (AI 판별)
                 </Text>
               )}
+            </Pressable>
+
+            {/* 시연용 빠른 촬영 버튼 */}
+            <Pressable
+              onPress={captureDemo}
+              disabled={phase === 'checking'}
+              accessibilityRole="button"
+              style={[
+                styles.demoBtn,
+                phase === 'checking' && { opacity: 0.6 },
+              ]}
+            >
+              <Text style={styles.demoBtnText}>
+                카메라 없이 시연용 샘플 판별 테스트
+              </Text>
             </Pressable>
           </View>
         ) : (
@@ -267,7 +297,10 @@ export default function MedicationScan() {
               <Text style={styles.okChipText}>AI 인식 성공</Text>
             </View>
             <Text style={styles.panelName}>{med?.drug_name}</Text>
-            <Text style={styles.panelSchedule}>처방 일정: {doseTime}</Text>
+            <Text style={styles.panelSchedule}>
+              처방 일정: {doseTime}
+              {result?.reason ? ` · ${result.reason}` : ''}
+            </Text>
 
             {info?.use_method ? (
               <View style={styles.checkBox}>

@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import type { DietLog } from '../../../types/database';
 import { colors, sizes } from '@/constants/theme';
+import { ApiError, request } from '@/lib/api';
+import { pickImageBase64 } from '@/features/insurance/components';
 import { MEAL_PRESETS } from './constants';
 
 export type MealType = '아침' | '점심' | '저녁' | '간식';
@@ -48,6 +50,8 @@ export default function MealRecordModal({
   const [kcal, setKcal] = useState('');
   const [nutrition, setNutrition] = useState('');
   const [error, setError] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [aiNote, setAiNote] = useState('');
 
   useEffect(() => {
     if (visible) {
@@ -56,8 +60,48 @@ export default function MealRecordModal({
       setKcal('');
       setNutrition('');
       setError('');
+      setAiNote('');
     }
   }, [visible, initialMealType]);
+
+  const handleScanMeal = async (source: 'camera' | 'library') => {
+    if (scanning) return;
+    setError('');
+    setAiNote('');
+    try {
+      const b64 = await pickImageBase64(source);
+      if (!b64) return;
+      setScanning(true);
+      const res = await request<{
+        recognized: boolean;
+        menu_summary: string | null;
+        intake_kcal: number | null;
+        nutrition_info: string | null;
+      }>('/api/health/diets/scan', {
+        method: 'POST',
+        auth: true,
+        body: { image_base64: b64 },
+      });
+      if (!res.recognized) {
+        setError('사진에서 음식을 인식하지 못했어요. 직접 입력하거나 다시 촬영해 주세요.');
+        return;
+      }
+      if (res.menu_summary) setMenu(res.menu_summary);
+      if (res.intake_kcal) setKcal(String(res.intake_kcal));
+      if (res.nutrition_info) setNutrition(res.nutrition_info);
+      setAiNote('AI가 음식 사진을 분석해 자동으로 채웠어요. 필요하면 수정 후 저장하세요.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message === 'camera-permission'
+          ? '카메라 권한이 필요해요.'
+          : err instanceof ApiError
+            ? err.message
+            : '음식 사진 분석에 실패했어요. 직접 입력해 주세요.',
+      );
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const currentMealDiets = existingDiets.filter((d) => d.meal_type === mealType);
 
@@ -108,7 +152,7 @@ export default function MealRecordModal({
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>오늘의 식단 기록</Text>
               <Text style={styles.sub}>
-                한식 프리셋 선택 또는 직접 입력으로 기록해요 (+5P)
+                음식 사진 AI 분석, 한식 프리셋 또는 직접 입력으로 기록해요 (+5P)
               </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={12} style={styles.closeBtn}>
@@ -167,6 +211,34 @@ export default function MealRecordModal({
                 ))}
               </View>
             ) : null}
+
+            {/* 음식 사진 AI 자동 분석 */}
+            <View style={styles.scanCard}>
+              <Text style={styles.scanTitle}>📷 음식 사진으로 AI 칼로리 자동 입력</Text>
+              <View style={styles.scanBtnRow}>
+                <Pressable
+                  onPress={() => void handleScanMeal('camera')}
+                  disabled={scanning}
+                  style={({ pressed }) => [styles.scanBtn, pressed && { opacity: 0.85 }]}
+                >
+                  <Text style={styles.scanBtnText}>사진 촬영</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handleScanMeal('library')}
+                  disabled={scanning}
+                  style={({ pressed }) => [styles.scanBtn, pressed && { opacity: 0.85 }]}
+                >
+                  <Text style={styles.scanBtnText}>앨범에서 선택</Text>
+                </Pressable>
+              </View>
+              {scanning ? (
+                <View style={styles.scanLoadingRow}>
+                  <ActivityIndicator size="small" color={colors.tealDark} />
+                  <Text style={styles.scanLoadingText}>AI가 음식 메뉴와 칼로리를 분석 중이에요...</Text>
+                </View>
+              ) : null}
+              {aiNote ? <Text style={styles.aiNoteText}>✓ {aiNote}</Text> : null}
+            </View>
 
             {/* 빠른 한식 프리셋 */}
             <Text style={styles.sectionLabel}>자주 먹는 한식 빠른 선택</Text>
@@ -392,4 +464,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   submitText: { fontSize: 15, fontWeight: '800', color: '#FFFFFF' },
+  scanCard: {
+    backgroundColor: '#E9F8F4',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#CBECE3',
+    marginBottom: 14,
+    gap: 8,
+  },
+  scanTitle: { fontSize: 13, fontWeight: '800', color: colors.tealDark },
+  scanBtnRow: { flexDirection: 'row', gap: 8 },
+  scanBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#99E0D0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanBtnText: { fontSize: 13, fontWeight: '700', color: colors.tealDark },
+  scanLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scanLoadingText: { fontSize: 12, fontWeight: '600', color: colors.tealDark },
+  aiNoteText: { fontSize: 12, fontWeight: '700', color: '#0F766E' },
 });
