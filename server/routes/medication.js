@@ -12,7 +12,7 @@ const MAX_DURATION_DAYS = 365;
 // 식약처 1차: 의약품개요정보(e약은요 — 일반의약품 중심)
 const MFDS_EASY_URL = 'https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList';
 // 식약처 2차: 의약품 제품 허가정보(전문의약품 포함 전체 허가 의약품)
-const MFDS_PRMSN_URL = 'https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService07/getDrugPrdtPrmsnDtlInq06';
+const MFDS_PRMSN_URL = 'https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08';
 
 // ───────────────────── 유틸 ─────────────────────
 
@@ -183,7 +183,9 @@ function cleanDrugText(raw) {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
+    .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return cleaned || null;
@@ -196,14 +198,18 @@ function truncateText(text, maxLen = 2000) {
 }
 
 // 식약처 허가정보 XML(EE_DOC_DATA, UD_DOC_DATA, NB_DOC_DATA)에서 ARTICLE 단위 추출
+// self-closing (<ARTICLE title="..." />)과 일반 태그 (<ARTICLE ...>...</ARTICLE>) 모두 지원
 function parseMfdsDocArticles(xmlStr) {
   if (!xmlStr || typeof xmlStr !== 'string') return [];
   const articles = [];
-  const articleRegex = /<ARTICLE\b[^>]*title="([^"]*)"[^>]*>([\s\S]*?)<\/ARTICLE>/gi;
+  const articleRegex = /<ARTICLE\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ARTICLE>)/gi;
   let match;
   while ((match = articleRegex.exec(xmlStr)) !== null) {
-    const title = cleanDrugText(match[1]) || '';
-    const body = cleanDrugText(match[2]) || '';
+    const attrs = match[1] || '';
+    const titleMatch = /\btitle=(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    const rawTitle = titleMatch ? titleMatch[1] ?? titleMatch[2] ?? '' : '';
+    const title = cleanDrugText(rawTitle) || '';
+    const body = cleanDrugText(match[2] || '') || '';
     if (title || body) {
       articles.push({ title, body });
     }
@@ -215,7 +221,7 @@ function extractDocPlainText(xmlStr, maxLen = 1800) {
   const articles = parseMfdsDocArticles(xmlStr);
   if (articles.length > 0) {
     const joined = articles
-      .map((a) => (a.title && a.body ? `[${a.title}]\n${a.body}` : a.body || a.title))
+      .map((a) => (a.title && a.body ? `${a.title}\n${a.body}` : a.body || a.title))
       .join('\n\n');
     return truncateText(joined, maxLen);
   }
@@ -362,15 +368,18 @@ async function fetchDrugInfo(drugName) {
       }
     }
 
-    // 2차: 의약품 제품 허가정보 (전문의약품 4만+종)
+    // 2차: 의약품 제품 허가정보 (전문의약품 4만+종) — 정상 허가 품목 우선 선택
     if (prmsnKey) {
       for (const candidate of candidates) {
         const list = await queryMfdsEndpoint(
           MFDS_PRMSN_URL,
-          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '1' },
+          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '5' },
           '허가정보',
         );
-        if (list.length > 0) return mapPrmsnDrugItem(list[0]);
+        if (list.length > 0) {
+          const active = list.find((it) => String(it.CANCEL_NAME || '').trim() === '정상') || list[0];
+          return mapPrmsnDrugItem(active);
+        }
       }
     }
     return null;
@@ -415,17 +424,22 @@ async function searchDrugInfoList(query) {
       }
     }
 
-    // 2차: 전문의약품 포함 의약품 제품 허가정보 검색 (10건 채울 때까지)
+    // 2차: 전문의약품 포함 의약품 제품 허가정보 검색 (10건 채울 때까지, 정상 허가 품목 우선)
     if (prmsnKey && merged.length < 10) {
       const need = 10 - merged.length;
       for (const candidate of candidates) {
         const list = await queryMfdsEndpoint(
           MFDS_PRMSN_URL,
-          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: String(need) },
+          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: String(Math.min(need + 5, 15)) },
           '허가정보',
         );
         if (list.length > 0) {
-          for (const it of list) pushUnique(mapPrmsnDrugItem(it));
+          const active = list.filter((it) => String(it.CANCEL_NAME || '').trim() === '정상');
+          const ordered = active.length > 0 ? active : list;
+          for (const it of ordered) {
+            if (merged.length >= 10) break;
+            pushUnique(mapPrmsnDrugItem(it));
+          }
           break;
         }
       }
