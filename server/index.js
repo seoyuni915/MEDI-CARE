@@ -1519,25 +1519,7 @@ app.post("/api/health/metrics", requireAuth, async (req, res, next) => {
     }
 
     let earnedPoints = 0;
-    if (metricType === "BLOOD_SUGAR") {
-      earnedPoints = await awardDailyReward(
-        conn,
-        userId,
-        "HEALTH_METRIC",
-        "혈당 기록",
-        15,
-        dateStr,
-      );
-    } else if (metricType === "BLOOD_PRESSURE") {
-      earnedPoints = await awardDailyReward(
-        conn,
-        userId,
-        "HEALTH_METRIC",
-        "혈압 기록",
-        15,
-        dateStr,
-      );
-    } else if (metricType === "CONDITION") {
+    if (metricType === "CONDITION") {
       earnedPoints = await awardDailyReward(
         conn,
         userId,
@@ -1578,6 +1560,38 @@ app.post("/api/health/metrics", requireAuth, async (req, res, next) => {
     return next(err);
   } finally {
     conn.release();
+  }
+});
+
+// 프레임 6: 당일 건강 위젯 수치 삭제 (혈당 · 혈압 등)
+app.delete("/api/health/metrics/:metricType", requireAuth, async (req, res, next) => {
+  try {
+    const metricType = String(req.params.metricType || "").toUpperCase();
+    const VALID_TYPES = [
+      "BLOOD_SUGAR",
+      "BLOOD_PRESSURE",
+      "WATER",
+      "CONDITION",
+      "WEIGHT",
+      "STEPS",
+    ];
+    if (!VALID_TYPES.includes(metricType)) {
+      return fail(res, 400, "지원하지 않는 건강 지표 유형입니다.");
+    }
+    const dateStr =
+      typeof req.query.date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : kstToday();
+
+    const [result] = await pool.query(
+      `DELETE FROM health_metric_logs
+       WHERE user_id = ? AND metric_type = ? AND recorded_date = ?`,
+      [req.userId, metricType, dateStr],
+    );
+    return ok(res, { deleted: result.affectedRows > 0, count: result.affectedRows });
+  } catch (err) {
+    return next(err);
   }
 });
 

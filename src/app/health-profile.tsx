@@ -36,7 +36,6 @@ export default function HealthProfileScreen() {
   const [muscle, setMuscle] = useState('');
   const [fat, setFat] = useState('');
   const [targetKcal, setTargetKcal] = useState('');
-  const [kcalTouched, setKcalTouched] = useState(false);
 
   const [focus, setFocus] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -92,13 +91,6 @@ export default function HealthProfileScreen() {
   ]
     .filter(Boolean)
     .join(' · ');
-
-  // 키 입력 시 권장 칼로리를 자동으로 채워줌 (사용자가 직접 수정하기 전까지)
-  useEffect(() => {
-    if (recommendedKcal && !kcalTouched) {
-      setTargetKcal(String(recommendedKcal));
-    }
-  }, [recommendedKcal, kcalTouched]);
 
   const handleBack = () => {
     if (router.canGoBack()) router.back();
@@ -280,13 +272,16 @@ export default function HealthProfileScreen() {
             <Input
               value={targetKcal}
               onChangeText={(t) => {
-                setKcalTouched(true);
                 setTargetKcal(t.replace(/\D/g, '').slice(0, 4));
               }}
               focused={focus === 'kcal'}
               onFocus={() => setFocus('kcal')}
               onBlur={() => setFocus(null)}
-              placeholder="예: 1800"
+              placeholder={
+                recommendedKcal
+                  ? `예: ${recommendedKcal} (비워두면 권장량 자동 적용)`
+                  : '예: 1800'
+              }
               keyboardType="number-pad"
               style={styles.miniInput}
             />

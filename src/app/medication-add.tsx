@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -27,8 +27,11 @@ import {
 } from '@/components/ui';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError } from '@/lib/api';
+import { confirmDialog } from '@/lib/format';
 import {
+  checkDrugAllergy,
   createMedication,
+  fetchMe,
   requestOcr,
   requestQr,
   searchDrugs,
@@ -54,6 +57,46 @@ interface Entry {
 
 const MAX_DAYS = 365;
 const MAX_COUNT = 6;
+const ALLERGY_IGNORE = new Set(['없음', '없어요', '무', '해당없음', '특이사항없음', 'none', 'no', '-']);
+const ALLERGY_SYNONYM_GROUPS = [
+  ['페니실린', 'penicillin', '아목시실린', 'amoxicillin', '암피실린', '오구멘틴', '클라불란산', '아모크라'],
+  ['세팔로스포린', '세파', '세파클러', '세픽심', '세프트리악손', '세파드록실', '세파렉신'],
+  ['아스피린', 'aspirin', '아세틸살리실산', '아스트릭스'],
+  ['소염진통제', 'nsaid', '이부프로펜', '나프록센', '덱시부프로펜', '케토프로펜', '디클로페낙', '록소프로펜', '애드빌', '이지엔', '탁센', '부루펜'],
+  ['아세트아미노펜', 'acetaminophen', '타이레놀', '게보린', '펜잘'],
+  ['설파', '설폰아미드', 'sulfa', '설파메톡사졸', '박트림', '설파살라진'],
+  ['암로디핀', 'amlodipine', '노바스크', '아모디핀', '아모잘탄', '트윈스타', '엑스포지'],
+  ['메트포르민', 'metformin', '글루코파지', '다이아벡스', '자누메트'],
+  ['아토르바스타틴', 'atorvastatin', '리피토', '스타틴'],
+];
+
+function parseAllergyTokens(raw?: string | null): string[] {
+  const s = String(raw ?? '').trim();
+  if (!s) return [];
+  return s
+    .split(/[,/·;\n]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !ALLERGY_IGNORE.has(t.toLowerCase()));
+}
+
+function matchAllergyTokens(tokens: string[], text: string): string[] {
+  const hay = text.toLowerCase();
+  if (!hay || tokens.length === 0) return [];
+  const hits: string[] = [];
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    const expanded = new Set<string>([lower]);
+    for (const grp of ALLERGY_SYNONYM_GROUPS) {
+      if (grp.some((g) => lower.includes(g.toLowerCase()) || g.toLowerCase().includes(lower))) {
+        grp.forEach((g) => expanded.add(g.toLowerCase()));
+      }
+    }
+    if (Array.from(expanded).some((t) => t.length >= 2 && hay.includes(t))) {
+      hits.push(token);
+    }
+  }
+  return hits;
+}
 const parseCount = (v: string) => (/^\d$/.test(v) ? Number(v) : NaN);
 const isCount = (v: string) => {
   const n = parseCount(v);
@@ -133,6 +176,19 @@ export default function MedicationAdd() {
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [userAllergyRaw, setUserAllergyRaw] = useState<string | null>(null);
+  const [entryIngredients, setEntryIngredients] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    fetchMe()
+      .then((me) => setUserAllergyRaw(me.allergy ?? null))
+      .catch(() => {});
+  }, []);
+
+  const userAllergyTokens = useMemo(
+    () => parseAllergyTokens(userAllergyRaw),
+    [userAllergyRaw],
+  );
 
   // 식약처 약품 검색 모달 상태
   const [searchTargetKey, setSearchTargetKey] = useState<number | null>(null);
@@ -180,6 +236,10 @@ export default function MedicationAdd() {
   const selectSearchedDrug = (item: DrugInfo) => {
     if (searchTargetKey !== null && item.item_name) {
       updateEntry(searchTargetKey, { name: item.item_name.slice(0, 100) });
+      const ingrText = [item.ingredients, item.atpn_warn].filter(Boolean).join(' ');
+      if (ingrText) {
+        setEntryIngredients((prev) => ({ ...prev, [searchTargetKey]: ingrText }));
+      }
     }
     setSearchTargetKey(null);
   };
@@ -365,6 +425,51 @@ export default function MedicationAdd() {
     if (!canSave || saving) return;
     setSaving(true);
     setError('');
+
+    // 알러지 성분 대조 확인 (직접 입력 + 식약처 주성분 DB 검사)
+    try {
+      const checkRes = await checkDrugAllergy(entries.map((e) => e.name.trim()));
+      if (checkRes.warnings.length > 0) {
+        const lines = checkRes.warnings.map(
+          (w) => `• ${w.drug_name} (등록 알러지: ${w.matched_allergies.join(', ')})`,
+        );
+        const proceed = await confirmDialog(
+          '알러지 성분 주의',
+          `등록하신 알러지 성분과 관련된 약물이 포함되어 있어요.\n\n${lines.join('\n')}\n\n복용 전 반드시 의사·약사와 확인해 주세요. 그래도 추가할까요?`,
+          '주의하고 추가',
+        );
+        if (!proceed) {
+          setSaving(false);
+          return;
+        }
+      }
+    } catch {
+      // 서버 알러지 조회 실패 시 클라이언트 로컬 체크 폴백
+      const localHits = entries
+        .map((e) => ({
+          name: e.name.trim(),
+          hits: matchAllergyTokens(
+            userAllergyTokens,
+            `${e.name} ${entryIngredients[e.key] ?? ''}`,
+          ),
+        }))
+        .filter((r) => r.hits.length > 0);
+      if (localHits.length > 0) {
+        const lines = localHits.map(
+          (w) => `• ${w.name} (등록 알러지: ${w.hits.join(', ')})`,
+        );
+        const proceed = await confirmDialog(
+          '알러지 성분 주의',
+          `등록하신 알러지 성분과 관련된 약물이 포함되어 있어요.\n\n${lines.join('\n')}\n\n그래도 추가할까요?`,
+          '주의하고 추가',
+        );
+        if (!proceed) {
+          setSaving(false);
+          return;
+        }
+      }
+    }
+
     const saved: number[] = [];
     let current: { key: number; savedIdx: number[] } | null = null;
     try {
@@ -569,6 +674,23 @@ export default function MedicationAdd() {
                       invalid={!!nameErrorOf(entry)}
                       accessibilityLabel={`약 ${index + 1} 이름`}
                     />
+                    {(() => {
+                      const hits = matchAllergyTokens(
+                        userAllergyTokens,
+                        `${entry.name} ${entryIngredients[entry.key] ?? ''}`,
+                      );
+                      if (hits.length === 0) return null;
+                      return (
+                        <View style={styles.allergyWarnBox}>
+                          <Text style={styles.allergyWarnTitle}>
+                            ⚠ 알러지 성분 주의 ({hits.join(', ')})
+                          </Text>
+                          <Text style={styles.allergyWarnText}>
+                            응급수첩에 등록된 알러지 성분과 관련이 있는 약품이에요. 복용 전 의사·약사와 꼭 확인해 주세요.
+                          </Text>
+                        </View>
+                      );
+                    })()}
                     <ErrorText>{nameErrorOf(entry)}</ErrorText>
                   </View>
 
@@ -1122,5 +1244,24 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 8,
     overflow: 'hidden',
+  },
+  allergyWarnBox: {
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    gap: 4,
+  },
+  allergyWarnTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#B91C1C',
+  },
+  allergyWarnText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#991B1B',
   },
 });

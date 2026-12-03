@@ -155,6 +155,7 @@ const styles = StyleSheet.create({
   error: { marginTop: 6, marginLeft: 4, fontSize: 15, lineHeight: 20, fontWeight: '600', color: colors.error },
   input: {
     height: sizes.inputHeight,
+    minWidth: 0,
     paddingHorizontal: 18,
     borderWidth: 1,
     borderColor: colors.line,

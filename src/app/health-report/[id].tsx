@@ -2,10 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
-  Share,
   StatusBar,
   StyleSheet,
   Text,
@@ -19,6 +17,11 @@ import { Screen } from '@/components/ui';
 import { colors } from '@/constants/theme';
 import { ApiError, request } from '@/lib/api';
 import { notify } from '@/lib/format';
+import {
+  saveHealthReportPdf,
+  shareHealthReportForClinic,
+  type ReportExportData,
+} from '@/components/health/reportPdf';
 
 const TRASH_ICON_SVG =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="%2364748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
@@ -48,6 +51,7 @@ export default function HealthReportDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState<'pdf' | 'share' | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -122,42 +126,66 @@ export default function HealthReportDetailScreen() {
   const hba1cEval = evalHba1c(hba1c);
   const adhEval = evalAdherence(adherence);
 
-  const handleExportPdfOrShare = async () => {
-    if (!report) return;
-    const summaryText = [
-      `[MEDI:CARE 인바디 건강리포트 · ${ym}]`,
-      data?.user_name ? `회원명: ${data.user_name}` : '',
-      `종합 건강 점수: ${score}점 (${getScoreSubtitle(score, report.delta_score)})`,
-      '',
-      '■ 체성분 · 골격근 · 지방 분석',
-      `- 체중: ${weight} kg (${wEval.label})`,
-      `- 골격근량: ${muscle} kg (${mEval.label})`,
-      `- 체지방량: ${bodyFat} kg (${fEval.label})`,
-      '',
-      '■ 대사 · 만성질환 지표 평가',
-      `- 체질량지수(BMI): ${bmi} kg/m² (${bmiEval.label})`,
-      `- 당화혈색소 추정치(HbA1c): ${hba1c}% (${hba1cEval.label})`,
-      `- 월간 복약 순응도: ${adherence}% (${adhEval.label})`,
-    ]
-      .filter(Boolean)
-      .join('\n');
+  const buildExportData = (): ReportExportData | null => {
+    if (!report) return null;
+    return {
+      ym,
+      userName: data?.user_name,
+      score,
+      scoreSubtitle: getScoreSubtitle(score, report.delta_score),
+      heightCm,
+      weight,
+      muscle,
+      bodyFat,
+      bmi,
+      hba1c,
+      adherence,
+      evals: {
+        weight: wEval,
+        muscle: mEval,
+        bodyFat: fEval,
+        bmi: bmiEval,
+        hba1c: hba1cEval,
+        adherence: adhEval,
+      },
+    };
+  };
 
-    if (Platform.OS === 'web') {
-      try {
-        globalThis.print?.();
-      } catch {
-        notify('PDF 저장 안내', summaryText);
-      }
-      return;
-    }
-
+  const handleSavePdf = async () => {
+    const payload = buildExportData();
+    if (!payload || exporting) return;
+    setExporting('pdf');
     try {
-      await Share.share({
-        title: `MEDI:CARE 인바디 건강리포트 (${ym})`,
-        message: summaryText,
-      });
-    } catch {
-      notify('공유 실패', '리포트 공유 창을 열지 못했습니다.');
+      const res = await saveHealthReportPdf(payload);
+      if (res.message) {
+        notify(
+          res.status === 'failed' ? 'PDF 저장 실패' : 'PDF 저장 안내',
+          res.message,
+        );
+      }
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleShareClinic = async () => {
+    const payload = buildExportData();
+    if (!payload || exporting) return;
+    setExporting('share');
+    try {
+      const res = await shareHealthReportForClinic(payload);
+      if (res.message) {
+        notify(
+          res.status === 'copied'
+            ? '리포트 복사 완료'
+            : res.status === 'failed'
+              ? '건강리포트 요약'
+              : '공유 완료',
+          res.message,
+        );
+      }
+    } finally {
+      setExporting(null);
     }
   };
 
@@ -355,15 +383,32 @@ export default function HealthReportDetailScreen() {
           </View>
 
           {/* 하단 PDF 저장 · 진료 시 공유 CTA */}
-          <TouchableOpacity
-            style={styles.pdfBtn}
-            activeOpacity={0.82}
-            onPress={handleExportPdfOrShare}
-          >
-            <Text style={styles.pdfBtnText}>
-              인바디 건강리포트 PDF 저장 · 진료 시 공유
-            </Text>
-          </TouchableOpacity>
+          <View style={styles.exportRow}>
+            <TouchableOpacity
+              style={[styles.pdfBtn, { flex: 1 }]}
+              activeOpacity={0.82}
+              disabled={exporting !== null}
+              onPress={handleSavePdf}
+            >
+              {exporting === 'pdf' ? (
+                <ActivityIndicator size="small" color="#0F766E" />
+              ) : (
+                <Text style={styles.pdfBtnText}>PDF 저장</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.shareBtn, { flex: 1 }]}
+              activeOpacity={0.82}
+              disabled={exporting !== null}
+              onPress={handleShareClinic}
+            >
+              {exporting === 'share' ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.shareBtnText}>진료 시 공유</Text>
+              )}
+            </TouchableOpacity>
+          </View>
         </ScrollView>
       )}
 
@@ -649,6 +694,11 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 4,
   },
+  exportRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
   pdfBtn: {
     height: 54,
     borderRadius: 16,
@@ -657,12 +707,23 @@ const styles = StyleSheet.create({
     borderColor: '#CBECE3',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
   },
   pdfBtnText: {
     fontSize: 14,
     fontWeight: '800',
     color: '#0F766E',
+  },
+  shareBtn: {
+    height: 54,
+    borderRadius: 16,
+    backgroundColor: '#1E9886',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   modalRoot: {
     flex: 1,

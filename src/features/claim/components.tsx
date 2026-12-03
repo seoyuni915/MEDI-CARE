@@ -86,9 +86,9 @@ export function PrivacyNote() {
 }
 
 const s = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: sizes.gutter, paddingTop: 20, gap: 8 },
-  title: { fontSize: 22, fontWeight: '700', color: colors.ink },
-  sub: { marginTop: 4, fontSize: 15, color: colors.muted },
+  head: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: sizes.gutter, paddingTop: 18, gap: 8 },
+  title: { fontSize: 22, fontWeight: '800', color: '#1E293B', letterSpacing: -0.5 },
+  sub: { marginTop: 4, fontSize: 13, fontWeight: '500', color: '#94A3B8' },
   headRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   points: { height: 36, paddingHorizontal: 16, borderRadius: 18, backgroundColor: '#e4f6f2', justifyContent: 'center' },
   pointsText: { fontSize: 15, fontWeight: '700', color: colors.tealDark },

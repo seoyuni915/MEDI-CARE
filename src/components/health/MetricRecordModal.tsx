@@ -21,6 +21,7 @@ interface MetricRecordModalProps {
   current?: HealthMetricLog;
   defaultHeightCm?: number | null;
   saving?: boolean;
+  deleting?: boolean;
   onClose: () => void;
   onSubmit: (payload: {
     metric_type: HealthMetricType;
@@ -28,16 +29,17 @@ interface MetricRecordModalProps {
     value_secondary?: number;
     memo?: string;
   }) => void;
+  onDelete?: (metricType: HealthMetricType) => void;
 }
 
 const TITLES: Record<HealthMetricType, { title: string; sub: string }> = {
   BLOOD_SUGAR: {
     title: '혈당 수치 기록',
-    sub: '공복·식후 혈당을 기록하면 +15P 적립돼요',
+    sub: '공복·식후 혈당 수치를 기록하고 관리해요',
   },
   BLOOD_PRESSURE: {
     title: '혈압 수치 기록',
-    sub: '수축기·이완기 혈압을 기록하면 +15P 적립돼요',
+    sub: '수축기·이완기 혈압 수치를 기록하고 관리해요',
   },
   WATER: {
     title: '오늘 수분 섭취',
@@ -63,8 +65,10 @@ export default function MetricRecordModal({
   current,
   defaultHeightCm,
   saving = false,
+  deleting = false,
   onClose,
   onSubmit,
+  onDelete,
 }: MetricRecordModalProps) {
   const [v1, setV1] = useState('');
   const [v2, setV2] = useState('');
@@ -76,32 +80,32 @@ export default function MetricRecordModal({
     if (!visible || !metricType) return;
     setError('');
     if (metricType === 'BLOOD_SUGAR') {
-      setV1(current?.value_primary ? String(Math.round(Number(current.value_primary))) : '108');
+      setV1(current?.value_primary ? String(Math.round(Number(current.value_primary))) : '');
       setV2('');
       setSugarTag(current?.memo === '식후 2시간' ? '식후 2시간' : '공복');
       setMemo('');
     } else if (metricType === 'BLOOD_PRESSURE') {
-      setV1(current?.value_primary ? String(Math.round(Number(current.value_primary))) : '124');
-      setV2(current?.value_secondary ? String(Math.round(Number(current.value_secondary))) : '80');
+      setV1(current?.value_primary ? String(Math.round(Number(current.value_primary))) : '');
+      setV2(current?.value_secondary ? String(Math.round(Number(current.value_secondary))) : '');
       setMemo('');
     } else if (metricType === 'WEIGHT') {
-      setV1(current?.value_primary ? String(current.value_primary) : '61.4');
-      setV2(defaultHeightCm ? String(defaultHeightCm) : '165');
+      setV1(current?.value_primary ? String(current.value_primary) : '');
+      setV2(defaultHeightCm ? String(defaultHeightCm) : '');
       setMemo('');
     } else if (metricType === 'STEPS') {
-      setV1(current?.value_primary ? String(Math.round(Number(current.value_primary))) : '6200');
-      setV2(current?.value_secondary ? String(Math.round(Number(current.value_secondary))) : '30');
+      setV1(current?.value_primary ? String(Math.round(Number(current.value_primary))) : '');
+      setV2(current?.value_secondary ? String(Math.round(Number(current.value_secondary))) : '');
       setMemo('');
     } else if (metricType === 'CONDITION') {
       setV1('');
       setV2('');
-      setMemo(current?.memo || '컨디션 양호');
+      setMemo(current?.memo || '');
     } else {
-      setV1(current?.value_primary ? String(current.value_primary) : '5');
+      setV1(current?.value_primary ? String(current.value_primary) : '');
       setV2('');
       setMemo('');
     }
-  }, [visible, metricType, current]);
+  }, [visible, metricType, current, defaultHeightCm]);
 
   if (!metricType) return null;
   const info = TITLES[metricType];
@@ -352,21 +356,44 @@ export default function MetricRecordModal({
             {error ? <Text style={styles.error}>⚠ {error}</Text> : null}
           </ScrollView>
 
-          <Pressable
-            onPress={handleSave}
-            disabled={saving}
-            style={({ pressed }) => [
-              styles.submitBtn,
-              pressed && { opacity: 0.88 },
-              saving && { opacity: 0.7 },
-            ]}
-          >
-            {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.submitText}>기록 저장하기</Text>
-            )}
-          </Pressable>
+          <View style={styles.footerActions}>
+            {(metricType === 'BLOOD_SUGAR' || metricType === 'BLOOD_PRESSURE') &&
+            current &&
+            onDelete ? (
+              <Pressable
+                onPress={() => onDelete(metricType)}
+                disabled={saving || deleting}
+                style={({ pressed }) => [
+                  styles.deleteBtn,
+                  pressed && { opacity: 0.85 },
+                  (saving || deleting) && { opacity: 0.6 },
+                ]}
+              >
+                {deleting ? (
+                  <ActivityIndicator color={colors.error} />
+                ) : (
+                  <Text style={styles.deleteText}>기록 삭제</Text>
+                )}
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={handleSave}
+              disabled={saving || deleting}
+              style={({ pressed }) => [
+                styles.submitBtn,
+                { flex: 1 },
+                pressed && { opacity: 0.88 },
+                (saving || deleting) && { opacity: 0.7 },
+              ]}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.submitText}>기록 저장하기</Text>
+              )}
+            </Pressable>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -437,6 +464,21 @@ const styles = StyleSheet.create({
   },
   previewText: { fontSize: 13, fontWeight: '700', color: '#0F766E' },
   error: { marginTop: 10, fontSize: 13, fontWeight: '600', color: colors.error },
+  footerActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  deleteBtn: {
+    height: 52,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteText: { fontSize: 14, fontWeight: '800', color: colors.error },
   submitBtn: {
     height: 52,
     borderRadius: 14,

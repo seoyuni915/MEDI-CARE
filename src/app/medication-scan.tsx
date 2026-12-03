@@ -171,7 +171,13 @@ export default function MedicationScan() {
 
         <View style={styles.guide}>
           <Text style={styles.guideText}>
-            {doseTime ? `오늘 ${doseTime} ` : ''}복용할 알약이나 약봉투를 비춰주세요
+            {med ? `[${med.drug_name}]` : '복용할 약'}
+            {doseTime ? ` · 오늘 ${doseTime}` : ''}
+          </Text>
+          <Text style={styles.guideSubText}>
+            {info?.chart
+              ? `약 이름(포장/약봉투) 또는 성상(${info.chart})이 잘 보이게 비춰주세요`
+              : '약 이름이 보이는 약봉투·포장 또는 알약을 선명하게 비춰주세요'}
           </Text>
         </View>
 
@@ -227,7 +233,17 @@ export default function MedicationScan() {
 
         {!matched ? (
           <View style={styles.captureArea}>
-            {message ? <Text style={styles.failText}>⚠ {message}</Text> : null}
+            {message ? (
+              <View style={styles.mismatchBox}>
+                <Text style={styles.mismatchTitle}>⚠ 등록된 약과 일치하지 않아요</Text>
+                <Text style={styles.failText}>{message}</Text>
+                {result?.detected_drug ? (
+                  <Text style={styles.mismatchMeta}>
+                    인식된 대상: {result.detected_drug} (일치율 {Math.round(result.match_rate)}%)
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
 
             {Platform.OS !== 'web' && permission?.granted ? (
               <Pressable
@@ -401,10 +417,18 @@ const styles = StyleSheet.create({
     backgroundColor: PANEL_DARK,
   },
   guideText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#e5e7eb',
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
     textAlign: 'center',
+  },
+  guideSubText: {
+    marginTop: 4,
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#cbd5e1',
+    textAlign: 'center',
+    lineHeight: 17,
   },
   frame: {
     marginHorizontal: sizes.gutter + 6,
@@ -455,11 +479,33 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   captureArea: { paddingHorizontal: sizes.gutter, paddingVertical: 22, gap: 12 },
-  failText: {
+  mismatchBox: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.5)',
+    gap: 4,
+  },
+  mismatchTitle: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#fca5a5',
+    fontWeight: '800',
+    color: '#fecaca',
     textAlign: 'center',
+  },
+  mismatchMeta: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#fda4af',
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  failText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#fecaca',
+    textAlign: 'center',
+    lineHeight: 19,
   },
   shutter: {
     height: 54,

@@ -1,6 +1,7 @@
 import type { PublicUser } from '../../../types/database';
 import { request } from '@/lib/api';
 import type {
+  AllergyCheckResult,
   DoseLog,
   DrugInfo,
   MedicationItem,
@@ -37,6 +38,28 @@ export const createMedication = (body: {
   duration_days: number;
 }) =>
   request<MedicationItem>('/api/medications', { method: 'POST', body, auth: true });
+
+export const updateMedication = (
+  medicationId: number,
+  body: {
+    drug_name: string;
+    dose_time: string;
+    start_date: string;
+    duration_days: number;
+  },
+) =>
+  request<MedicationItem>(`/api/medications/${medicationId}`, {
+    method: 'PATCH',
+    body,
+    auth: true,
+  });
+
+export const checkDrugAllergy = (drugNames: string[]) =>
+  request<AllergyCheckResult>('/api/medications/allergy-check', {
+    method: 'POST',
+    body: { drug_names: drugNames },
+    auth: true,
+  });
 
 export const deleteMedication = (medicationId: number) =>
   request<{ deleted: boolean; medication_id: number }>(

@@ -15,16 +15,14 @@ export const WIDGET_CATALOG: WidgetMeta[] = [
     metricType: 'BLOOD_SUGAR',
     title: '공복 혈당 (CGM 연동)',
     sheetTitle: '공복 · 식후 혈당 기록 (CGM 연동)',
-    sheetSub: '당뇨 관리 필수 · 기록 시 +15P',
-    rewardText: '+15P',
+    sheetSub: '당뇨 관리 필수 · 공복/식후 혈당 기록',
   },
   {
     id: 'blood_pressure',
     metricType: 'BLOOD_PRESSURE',
     title: '혈압 (수축/이완)',
     sheetTitle: '수축기 · 이완기 혈압 기록',
-    sheetSub: '고혈압 관리 필수 · 기록 시 +15P',
-    rewardText: '+15P',
+    sheetSub: '고혈압 관리 필수 · 수축기/이완기 혈압 기록',
   },
   {
     id: 'water',

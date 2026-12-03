@@ -23,6 +23,7 @@ import {
   fetchMedications,
   fetchMonthLogs,
   searchDrugs,
+  updateMedication,
 } from '@/features/medication/api';
 import {
   AdherenceRing,
@@ -62,15 +63,44 @@ const TRASH_ICON_SVG =
 const TRASH_RED_SVG =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%23DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
 
-const firstSentence = (text: string) =>
-  text.split(/(?<=[.。])\s/)[0].replace(/\.$/, '');
+const cleanSummarySource = (text: string) => {
+  let s = text.replace(/\r\n?/g, '\n').trim();
+  // 식약처 허가정보 섹션 제목 행 제거 (예: "3. 이상반응\n", "5. 상호작용\n", "1. 경고\n", "1. 다음 환자에게는 투여하지 말 것\n")
+  s = s.replace(
+    /^\s*\d+\.\s*(?:이상반응|부작용|상호작용|경고|일반적\s*주의|사용상의\s*주의사항|다음\s*환자에게는\s*투여하지\s*말\s*것\.?)\s*\n+/i,
+    '',
+  );
+  // 앞쪽 목록 번호 표기 제거 (예: "1. ", "1) ", "(1) ", "ㆍ")
+  s = s.replace(/^\s*(?:\(\d+\)|\d+[.)]|[ㆍ•·\-])\s*/, '');
+  return s.replace(/\s+/g, ' ').trim();
+};
 
 const summarizeDrugText = (text: string, maxLen = 85) => {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = cleanSummarySource(text);
   if (!flat) return '';
-  const first = firstSentence(flat);
-  if (first.length <= maxLen) return first;
-  return `${first.slice(0, maxLen).trim()}…`;
+  // 숫자 뒤 마침표("1. ")에서 끊기지 않도록 최소 12자 이상 + 숫자가 아닌 문자 뒤 마침표만 문장 종결로 인식
+  const m = /^(.{12,}?[^\d][.。])(?:\s|$)/.exec(flat);
+  const candidate = m ? m[1] : flat;
+  if (candidate.length <= maxLen) return candidate;
+  return `${candidate.slice(0, maxLen).trim()}…`;
+};
+
+const maskTimeInput = (text: string) => {
+  const d = text.replace(/\D/g, '').slice(0, 4);
+  return d.length <= 2 ? d : `${d.slice(0, 2)}:${d.slice(2)}`;
+};
+const maskDateInput = (text: string) => {
+  const d = text.replace(/\D/g, '').slice(0, 8);
+  if (d.length <= 4) return d;
+  if (d.length <= 6) return `${d.slice(0, 4)}-${d.slice(4)}`;
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
+};
+const diffDaysInclusive = (start?: string | null, end?: string | null) => {
+  if (!start || !end) return 7;
+  const s = new Date(`${start.slice(0, 10)}T00:00:00Z`).getTime();
+  const e = new Date(`${end.slice(0, 10)}T00:00:00Z`).getTime();
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return 1;
+  return Math.max(1, Math.min(365, Math.round((e - s) / 86400000) + 1));
 };
 
 export default function MedicationTabScreen() {
@@ -79,7 +109,7 @@ export default function MedicationTabScreen() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => todayKey());
 
   const [meds, setMeds] = useState<MedicationItem[]>([]);
   const [logs, setLogs] = useState<DoseLog[]>([]);
@@ -94,6 +124,15 @@ export default function MedicationTabScreen() {
     items: MedicationItem[];
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // 복약 일정 수정 모달 상태 (#8)
+  const [editTarget, setEditTarget] = useState<MedicationItem | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editTime, setEditTime] = useState('');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editDays, setEditDays] = useState('7');
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
 
   // 약 정보 탭 아코디언 (선택한 약 종류만 펼쳐서 표시)
   const [expandedDrugKey, setExpandedDrugKey] = useState<string | null>(null);
@@ -261,6 +300,67 @@ export default function MedicationTabScreen() {
     setSelected(null);
   };
 
+  const jumpToday = () => {
+    const t = new Date();
+    setYear(t.getFullYear());
+    setMonth(t.getMonth() + 1);
+    setSelected(todayKey());
+  };
+
+  const openEditModal = (med: MedicationItem) => {
+    setEditTarget(med);
+    setEditName(med.drug_name);
+    setEditTime(formatDoseTime(med.dose_time));
+    setEditStartDate(med.start_date ? med.start_date.slice(0, 10) : todayKey());
+    setEditDays(String(diffDaysInclusive(med.start_date, med.end_date)));
+    setEditError('');
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editTarget || editSaving) return;
+    const name = editName.trim();
+    const time = editTime.trim();
+    const start = editStartDate.trim();
+    const days = Number(editDays);
+    if (!name || name.length > 100) {
+      setEditError('약 이름을 100자 이내로 입력해 주세요.');
+      return;
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      setEditError('복용 시간을 HH:MM 형식으로 입력해 주세요. (예: 08:30)');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+      setEditError('시작일을 YYYY-MM-DD 형식으로 입력해 주세요.');
+      return;
+    }
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setEditError('복용 기간은 1~365일 사이의 숫자로 입력해 주세요.');
+      return;
+    }
+
+    setEditSaving(true);
+    setEditError('');
+    try {
+      await updateMedication(editTarget.medication_id, {
+        drug_name: name,
+        dose_time: time,
+        start_date: start,
+        duration_days: days,
+      });
+      setEditTarget(null);
+      await load();
+    } catch (err) {
+      setEditError(
+        err instanceof ApiError
+          ? err.message
+          : '복약 일정을 수정하지 못했어요. 다시 시도해 주세요.',
+      );
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   const onSelectDate = (dateKey: string) =>
     setSelected((cur) => (cur === dateKey ? null : dateKey));
 
@@ -419,6 +519,7 @@ export default function MedicationTabScreen() {
             onSelect={onSelectDate}
             onPrev={() => moveMonth(-1)}
             onNext={() => moveMonth(1)}
+            onToday={jumpToday}
           />
 
           {!selected ? (
@@ -463,6 +564,7 @@ export default function MedicationTabScreen() {
                   <DoseCard
                     key={item.medication.medication_id}
                     item={item}
+                    onEdit={() => openEditModal(item.medication)}
                     onDelete={() =>
                       setDeleteTarget({
                         drugName: item.medication.drug_name,
@@ -605,7 +707,7 @@ export default function MedicationTabScreen() {
                       ) : null}
                       {item.efcy ? (
                         <Text style={styles.mfdsResultEfcy} numberOfLines={1}>
-                          {firstSentence(item.efcy)}
+                          {summarizeDrugText(item.efcy, 65)}
                         </Text>
                       ) : null}
                     </View>
@@ -774,12 +876,52 @@ export default function MedicationTabScreen() {
                         ) : (
                           <View style={[medStyles.card, styles.infoCard]}>
                             <Text style={styles.infoText}>
-                              식약처 e약은요 DB에서 이 약의 상세 정보를 찾지
+                              식약처 의약품 DB에서 이 약의 상세 정보를 찾지
                               못했어요. 위 의약품 검색에서 정식 약품명으로
                               찾아보실 수 있어요.
                             </Text>
                           </View>
                         )}
+
+                        {/* 개별 복용 일정 관리 (수정 · 삭제) */}
+                        <View style={styles.slotListBox}>
+                          <Text style={styles.slotListTitle}>
+                            등록된 복용 일정 ({group.items.length}건)
+                          </Text>
+                          {group.items.map((slot) => (
+                            <View key={slot.medication_id} style={styles.slotRow}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.slotTime}>
+                                  {formatDoseTime(slot.dose_time)} 복용
+                                </Text>
+                                <Text style={styles.slotPeriod}>
+                                  {slot.start_date && slot.end_date
+                                    ? `${slot.start_date.slice(0, 10)} ~ ${slot.end_date.slice(0, 10)}`
+                                    : '상시 복용'}
+                                </Text>
+                              </View>
+                              <Pressable
+                                onPress={() => openEditModal(slot)}
+                                style={styles.slotActionBtn}
+                                accessibilityRole="button"
+                              >
+                                <Text style={styles.slotEditText}>수정</Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() =>
+                                  setDeleteTarget({
+                                    drugName: slot.drug_name,
+                                    items: [slot],
+                                  })
+                                }
+                                style={[styles.slotActionBtn, styles.slotDeleteBtn]}
+                                accessibilityRole="button"
+                              >
+                                <Text style={styles.slotDeleteText}>삭제</Text>
+                              </Pressable>
+                            </View>
+                          ))}
+                        </View>
 
                         {/* 부작용 · 불편 증상 메모 (M-04) */}
                         <Pressable
@@ -843,6 +985,113 @@ export default function MedicationTabScreen() {
             : undefined
         }
       />
+
+      {/* 복약 일정 수정 모달 */}
+      <Modal
+        visible={editTarget !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!editSaving) setEditTarget(null);
+        }}
+        statusBarTranslucent
+      >
+        <View style={styles.modalRoot}>
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => {
+              if (!editSaving) setEditTarget(null);
+            }}
+          />
+          <View style={styles.editModalCard}>
+            <Text style={styles.editModalTitle}>복약 일정 수정</Text>
+            <Text style={styles.editModalSub}>
+              약 이름, 복용 시간, 기간을 수정할 수 있어요.
+            </Text>
+
+            <Text style={styles.editLabel}>약 이름</Text>
+            <TextInput
+              value={editName}
+              onChangeText={setEditName}
+              placeholder="예: 노바스크정 5mg"
+              placeholderTextColor={colors.muted}
+              maxLength={100}
+              style={styles.editInput}
+            />
+
+            <View style={styles.editTwoCol}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.editLabel}>복용 시간 (HH:MM)</Text>
+                <TextInput
+                  value={editTime}
+                  onChangeText={(t) => setEditTime(maskTimeInput(t))}
+                  placeholder="08:00"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="number-pad"
+                  maxLength={5}
+                  style={styles.editInput}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.editLabel}>복용 기간 (일)</Text>
+                <TextInput
+                  value={editDays}
+                  onChangeText={(t) => setEditDays(t.replace(/\D/g, '').slice(0, 3))}
+                  placeholder="7"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="number-pad"
+                  maxLength={3}
+                  style={styles.editInput}
+                />
+              </View>
+            </View>
+
+            <Text style={styles.editLabel}>복용 시작일 (YYYY-MM-DD)</Text>
+            <TextInput
+              value={editStartDate}
+              onChangeText={(t) => setEditStartDate(maskDateInput(t))}
+              placeholder="2026-12-03"
+              placeholderTextColor={colors.muted}
+              keyboardType="number-pad"
+              maxLength={10}
+              style={styles.editInput}
+            />
+
+            {editError ? (
+              <Text style={styles.editErrorText}>⚠ {editError}</Text>
+            ) : null}
+
+            <View style={[styles.modalActions, { marginTop: 18 }]}>
+              <Pressable
+                onPress={() => setEditTarget(null)}
+                disabled={editSaving}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.modalCancelBtn,
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text style={styles.modalCancelText}>취소</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSaveEdit}
+                disabled={editSaving}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.editSaveBtn,
+                  (pressed || editSaving) && { opacity: 0.85 },
+                ]}
+              >
+                {editSaving ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.editSaveText}>저장하기</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* 약 삭제 확인 중앙 팝업 모달 */}
       <Modal
@@ -944,10 +1193,12 @@ function SummaryRow({
 
 function DoseCard({
   item,
+  onEdit,
   onDelete,
   onOpenInfo,
 }: {
   item: ScheduleItem;
+  onEdit: () => void;
   onDelete: () => void;
   onOpenInfo: () => void;
 }) {
@@ -973,63 +1224,79 @@ function DoseCard({
 
   return (
     <View style={[styles.doseCard, isNow && styles.doseCardNow]}>
-      <Text
-        style={[
-          styles.doseTime,
-          isNow && { color: colors.tealDark, fontWeight: '800' },
-        ]}
-      >
-        {formatDoseTime(medication.dose_time)}
-      </Text>
-      <Pressable
-        style={{ flex: 1 }}
-        onPress={onOpenInfo}
-        accessibilityRole="button"
-        accessibilityLabel={`${medication.drug_name} 식약처 상세 정보 보기`}
-      >
-        <Text style={styles.doseName} numberOfLines={2}>
-          {medication.drug_name}
-        </Text>
-        <Text style={[styles.doseStatus, { color: statusColor }]}>
-          {statusText}
-        </Text>
-      </Pressable>
-
-      {status === 'now' ? (
-        <Pressable
-          onPress={() =>
-            router.push({
-              pathname: '/medication-scan',
-              params: { id: String(medication.medication_id) },
-            })
-          }
-          accessibilityRole="button"
-          accessibilityLabel={`${medication.drug_name} AR 인증`}
-          style={styles.arBtn}
+      <View style={styles.doseTopRow}>
+        <Text
+          style={[
+            styles.doseTime,
+            isNow && { color: colors.tealDark, fontWeight: '800' },
+          ]}
         >
-          <Text style={styles.arBtnText}>AR 인증</Text>
-        </Pressable>
-      ) : status === 'taken' || status === 'upcoming' ? (
-        <View style={styles.tagBtn}>
-          <Text style={styles.tagBtnText}>
-            {status === 'taken' ? '인증됨' : '알림 대기'}
+          {formatDoseTime(medication.dose_time)}
+        </Text>
+        <Pressable
+          style={{ flex: 1 }}
+          onPress={onOpenInfo}
+          accessibilityRole="button"
+          accessibilityLabel={`${medication.drug_name} 식약처 상세 정보 보기`}
+        >
+          <Text style={styles.doseName} numberOfLines={2}>
+            {medication.drug_name}
           </Text>
-        </View>
-      ) : (
+          <Text style={[styles.doseStatus, { color: statusColor }]}>
+            {statusText}
+          </Text>
+        </Pressable>
+
+        {status === 'now' ? (
+          <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/medication-scan',
+                params: { id: String(medication.medication_id) },
+              })
+            }
+            accessibilityRole="button"
+            accessibilityLabel={`${medication.drug_name} AR 인증`}
+            style={styles.arBtn}
+          >
+            <Text style={styles.arBtnText}>AR 인증</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.tagBtn}>
+            <Text style={styles.tagBtnText}>
+              {status === 'taken'
+                ? '인증됨'
+                : status === 'upcoming'
+                  ? '알림 대기'
+                  : '미복용'}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.doseActionsRow}>
+        <Pressable
+          onPress={onOpenInfo}
+          accessibilityRole="button"
+          style={styles.doseActionBtn}
+        >
+          <Text style={styles.doseActionText}>약 정보</Text>
+        </Pressable>
+        <Pressable
+          onPress={onEdit}
+          accessibilityRole="button"
+          style={styles.doseActionBtn}
+        >
+          <Text style={styles.doseActionText}>일정 수정</Text>
+        </Pressable>
         <Pressable
           onPress={onDelete}
-          hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={`${medication.drug_name} 삭제`}
-          style={styles.trashBtn}
+          style={[styles.doseActionBtn, styles.doseDeleteBtn]}
         >
-          <Image
-            source={{ uri: TRASH_ICON_SVG }}
-            style={{ width: 18, height: 18 }}
-            contentFit="contain"
-          />
+          <Text style={styles.doseDeleteText}>삭제</Text>
         </Pressable>
-      )}
+      </View>
     </View>
   );
 }
@@ -1163,10 +1430,6 @@ const styles = StyleSheet.create({
   },
   emptyDayText: { fontSize: 13, color: '#64748B', fontWeight: '600' },
   doseCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 76,
     marginBottom: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
@@ -1174,7 +1437,139 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: medColors.cardLine,
     backgroundColor: medColors.cardBg,
+    gap: 10,
   },
+  doseTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  doseActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(148, 163, 184, 0.2)',
+  },
+  doseActionBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  doseActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  doseDeleteBtn: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  doseDeleteText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.error,
+  },
+  slotListBox: {
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 8,
+  },
+  slotListTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  slotRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EEF2F6',
+  },
+  slotTime: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  slotPeriod: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  slotActionBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+  },
+  slotEditText: { fontSize: 12, fontWeight: '700', color: '#334155' },
+  slotDeleteBtn: { backgroundColor: '#FEF2F2' },
+  slotDeleteText: { fontSize: 12, fontWeight: '700', color: colors.error },
+  editModalCard: {
+    width: '100%',
+    maxWidth: 356,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: 20,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    elevation: 16,
+  },
+  editModalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 4,
+  },
+  editModalSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginBottom: 14,
+  },
+  editLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  editInput: {
+    height: 44,
+    minWidth: 0,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  editTwoCol: { flexDirection: 'row', gap: 10 },
+  editErrorText: {
+    marginTop: 10,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.error,
+  },
+  editSaveBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#1E9886',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editSaveText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
   doseCardNow: {
     borderWidth: 1.5,
     borderColor: '#1E9886',

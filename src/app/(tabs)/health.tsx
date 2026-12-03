@@ -23,7 +23,7 @@ import type {
 import { Screen } from '@/components/ui';
 import { colors } from '@/constants/theme';
 import { ApiError, NetworkError, request } from '@/lib/api';
-import { notify } from '@/lib/format';
+import { confirmDialog, notify } from '@/lib/format';
 import {
   DEFAULT_ACTIVE_WIDGETS,
   formatYearMonth,
@@ -64,7 +64,7 @@ export default function HealthScreen() {
   // 건강관리 상태 (프레임 6)
   const [summary, setSummary] = useState<HealthSummaryResponse | null>(null);
   const [reports, setReports] = useState<InbodyReport[]>([]);
-  const [points, setPoints] = useState<number>(1250);
+  const [points, setPoints] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
 
@@ -79,6 +79,7 @@ export default function HealthScreen() {
   const [metricModalType, setMetricModalType] =
     useState<HealthMetricType | null>(null);
   const [savingMetric, setSavingMetric] = useState(false);
+  const [deletingMetric, setDeletingMetric] = useState(false);
 
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportPreview, setReportPreview] =
@@ -287,6 +288,36 @@ export default function HealthScreen() {
     }
   };
 
+  // 위젯 수치 삭제 (혈당 · 혈압)
+  const handleDeleteMetric = async (metricType: HealthMetricType) => {
+    const label = metricType === 'BLOOD_SUGAR' ? '공복 혈당' : '혈압';
+    const ok = await confirmDialog(
+      '기록 삭제',
+      `오늘 기록한 ${label} 수치를 삭제할까요?`,
+      '삭제',
+    );
+    if (!ok) return;
+
+    setDeletingMetric(true);
+    try {
+      await request(`/api/health/metrics/${metricType}`, {
+        method: 'DELETE',
+        auth: true,
+      });
+      setMetricModalType(null);
+      await loadAll();
+    } catch (err) {
+      notify(
+        '삭제 실패',
+        err instanceof ApiError
+          ? err.message
+          : '기록을 삭제하지 못했습니다.',
+      );
+    } finally {
+      setDeletingMetric(false);
+    }
+  };
+
   // 프레임 8: 250P 건강리포트 생성 모달 열기
   const handleOpenCreateReport = async () => {
     try {
@@ -370,7 +401,7 @@ export default function HealthScreen() {
     if (widgetId === 'blood_sugar') {
       const m = metrics.BLOOD_SUGAR;
       const val = m?.value_primary ? `${Math.round(Number(m.value_primary))} mg/dL` : '기록 전';
-      const sub = m?.status_label ? `${m.status_label} (+15P)` : '눌러서 기록 (+15P)';
+      const sub = m?.status_label || '눌러서 기록';
       return (
         <TouchableOpacity
           key={widgetId}
@@ -397,7 +428,7 @@ export default function HealthScreen() {
         m?.value_primary && m?.value_secondary
           ? `${Math.round(Number(m.value_primary))} / ${Math.round(Number(m.value_secondary))}`
           : '기록 전';
-      const sub = m?.status_label ? `${m.status_label} (+15P)` : '눌러서 기록 (+15P)';
+      const sub = m?.status_label || '눌러서 기록';
       return (
         <TouchableOpacity
           key={widgetId}
@@ -821,8 +852,10 @@ export default function HealthScreen() {
         current={metricModalType ? metrics[metricModalType] : undefined}
         defaultHeightCm={summary?.height_cm}
         saving={savingMetric}
+        deleting={deletingMetric}
         onClose={() => setMetricModalType(null)}
         onSubmit={handleSaveMetric}
+        onDelete={handleDeleteMetric}
       />
 
       {/* 250P 건강리포트 생성 모달 */}

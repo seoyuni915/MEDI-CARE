@@ -59,45 +59,72 @@ function toGeminiImagePart(rawBase64) {
   return { inline_data: { mime_type: 'image/jpeg', data: s } };
 }
 
-// Gemini Vision 알약 / 약봉투 AR 복약 판별 (M-03-1)
-async function matchPill(imageBase64, medication) {
+// Gemini Vision 알약 / 약봉투 AR 복약 판별 (M-03-1) — 등록 약품·식약처 성상 기반 엄격 일치 판별
+async function matchPill(imageBase64, medication, drugInfo = null) {
   if (!imageBase64) return null;
   if (imageBase64 === 'DEMO_PILL_IMAGE_BASE64') {
-    return { rate: 92, reason: '시연용 샘플 이미지로 복약 확인 완료' };
+    return { matched: true, rate: 92, reason: '시연용 샘플 이미지로 복약 확인 완료' };
   }
 
-  const prompt = `당신은 시니어 복약 관리 앱(MEDI:CARE)의 복약 인증 AI입니다.
-사용자가 지금 복용해야 하는 약은 "${medication.drug_name}" 입니다.
-첨부된 사진을 보고 사용자가 실제 복용할 의약품(알약, 캡슐, 가루약 포, PTP 약포장, 약봉투, 약병 등)을 촬영했는지 판별하세요.
+  const refLines = [`- 등록 약품명: "${medication.drug_name}"`];
+  if (drugInfo?.item_name) refLines.push(`- 식약처 정식 제품명: "${drugInfo.item_name}"`);
+  if (drugInfo?.entp_name) refLines.push(`- 제조/판매사: "${drugInfo.entp_name}"`);
+  if (drugInfo?.ingredients) refLines.push(`- 주성분: "${drugInfo.ingredients}"`);
+  if (drugInfo?.chart) refLines.push(`- 식약처 성상(모양·색상·제형): "${drugInfo.chart}"`);
 
-판정 기준:
-- 사진에 알약/약포장/약봉투에 "${medication.drug_name}"(또는 핵심 성분/약품명)이 확인되면 match_rate 85~99
-- 약 이름이 직접 안 보이더라도 실제 알약·캡슐·약포장·약봉투·약병이 명확히 촬영되었으면 match_rate 70~84
-- 의약품과 무관한 사물(빈 손, 책상, 풍경, 사람 얼굴, 음식 등)이거나 너무 흐려서 약이 전혀 보이지 않으면 match_rate 0~35
+  const prompt = `당신은 시니어 복약 관리 앱(MEDI:CARE)의 엄격한 복약 일치 검증 AI입니다.
+사용자가 지금 복용해야 하는 목표 약품 정보는 다음과 같습니다:
+${refLines.join('\n')}
+
+첨부된 사진을 분석하여, 촬영된 약품이 위 목표 약품과 **실제로 일치하는지** 엄격하게 판별하세요.
+
+[엄격한 판정 기준]
+1. 사진에 다른 약품명·브랜드명·성분명이 적혀 있는 경우 (예: 목표 약이 노바스크인데 타이레놀·게보린·메트포르민·비타민 등 다른 약이 찍힘):
+   → 반드시 is_target_match: false, match_rate: 0~25, reason에 "촬영된 약(감지된 이름)이 등록된 약과 다릅니다" 명시.
+2. 약봉투·처방전·약상자·PTP 포장·약병에 목표 약품명 또는 핵심 성분명(한글/영문)이 명확히 확인되는 경우:
+   → is_target_match: true, match_rate: 85~99.
+3. 글자가 보이지 않는 낱알(알약/캡슐)만 촬영된 경우:
+   - 위 '식약처 성상' 정보가 제공되었고, 사진 속 알약의 색상·모양·제형(정제/캡슐 등)이 성상과 일치하면: is_target_match: true, match_rate: 72~84.
+   - 사진 속 알약의 색상·모양·제형이 식약처 성상과 명백히 다르면 (예: 흰색 정제인데 노란색/빨간색/캡슐 등): 반드시 is_target_match: false, match_rate: 10~35.
+   - 식약처 성상 정보가 없고 약품명 글자도 전혀 보이지 않아 목표 약인지 판별할 수 없으면: is_target_match: false, match_rate: 20~45, reason에 "약 이름이 보이는 포장이나 약봉투를 함께 촬영해 주세요" 안내.
+4. 의약품과 무관한 사물(빈 손, 책상, 음식, 풍경, 사람 등)이거나 너무 흐려 식별 불가인 경우:
+   → is_medicine: false, is_target_match: false, match_rate: 0~20.
 
 아래 JSON만 출력하세요:
 {
   "is_medicine": boolean,
+  "is_target_match": boolean,
+  "detected_drug": "사진에서 읽힌 약품명 또는 알약 외형 설명 (예: 타이레놀정 500mg, 흰색 원형 정제, 의약품 아님)",
   "match_rate": 0에서 100 사이 정수,
-  "reason": "한국어 1문장 판별 사유 (40자 이내)"
+  "reason": "한국어 1문장 판별 사유 (55자 이내)"
 }`;
 
   try {
     const parsed = await callGeminiJson(
       [{ text: prompt }, toGeminiImagePart(imageBase64)],
-      { temperature: 0.1, timeoutMs: 20000 },
+      { temperature: 0, timeoutMs: 22000 },
     );
     const rawRate = Number(parsed?.match_rate);
     const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(100, Math.round(rawRate))) : 0;
     const isMed = Boolean(parsed?.is_medicine);
-    const finalRate = isMed ? Math.max(rate, 55) : Math.min(rate, 40);
-    const reason =
+    const isTargetMatch = isMed && Boolean(parsed?.is_target_match) && rate >= 65;
+    const finalRate = isTargetMatch ? Math.max(rate, 70) : Math.min(rate, 39);
+    const detected =
+      typeof parsed?.detected_drug === 'string' && parsed.detected_drug.trim()
+        ? parsed.detected_drug.trim().slice(0, 60)
+        : '';
+    const rawReason =
       typeof parsed?.reason === 'string' && parsed.reason.trim()
         ? parsed.reason.trim().slice(0, 120)
-        : finalRate >= 50
-          ? '의약품이 확인되었습니다.'
-          : '사진에서 복용할 약을 찾지 못했어요.';
-    return { rate: finalRate, reason };
+        : '';
+    const reason = rawReason
+      ? rawReason
+      : isTargetMatch
+        ? `${medication.drug_name}과 일치하는 약으로 확인되었어요.`
+        : isMed && detected
+          ? `촬영된 약(${detected})이 등록된 약(${medication.drug_name})과 일치하지 않아요.`
+          : '등록된 약을 확인하지 못했어요. 약 이름이 보이게 다시 촬영해 주세요.';
+    return { matched: isTargetMatch, rate: finalRate, reason, detected_drug: detected || null };
   } catch (err) {
     console.error('[medications/verify] Gemini 판별 실패:', err.message);
     return null;
@@ -316,12 +343,16 @@ async function queryMfdsEndpoint(url, queryParams, label) {
 }
 
 function mapEasyDrugItem(it) {
+  const itemName = cleanDrugText(it.itemName);
+  const parenMatch = itemName ? /\(([^)]+)\)/.exec(itemName) : null;
   return {
-    item_name: cleanDrugText(it.itemName),
+    item_name: itemName,
     entp_name: cleanDrugText(it.entpName),
     item_image: it.itemImage ? String(it.itemImage).trim() : null,
     etc_otc: '일반의약품',
     source: '식약처 e약은요',
+    ingredients: parenMatch ? parenMatch[1].trim() : null,
+    chart: null,
     efcy: cleanDrugText(it.efcyQesitm),
     use_method: cleanDrugText(it.useMethodQesitm),
     atpn_warn: cleanDrugText(it.atpnWarnQesitm),
@@ -345,6 +376,26 @@ function buildPrmsnImageMap(listItems) {
   return { bySeq, byName };
 }
 
+function extractPrmsnIngredients(it) {
+  const parts = [];
+  if (it?.MAIN_ITEM_INGR) {
+    const cleaned = String(it.MAIN_ITEM_INGR)
+      .replace(/\[[^\]]+\]/g, '')
+      .replace(/\|/g, ', ')
+      .trim();
+    if (cleaned) parts.push(cleaned);
+  }
+  if (it?.MAIN_INGR_ENG) {
+    const eng = String(it.MAIN_INGR_ENG).replace(/\|/g, ', ').trim();
+    if (eng) parts.push(eng);
+  }
+  if (parts.length === 0 && it?.MATERIAL_NAME) {
+    const mat = cleanDrugText(it.MATERIAL_NAME);
+    if (mat) parts.push(mat.slice(0, 200));
+  }
+  return parts.length > 0 ? parts.join(' / ') : null;
+}
+
 function mapPrmsnDrugItem(it, imageMap) {
   const nb = splitNbDocSections(it.NB_DOC_DATA);
   const etcOtc = cleanDrugText(it.ETC_OTC_CODE);
@@ -360,6 +411,8 @@ function mapPrmsnDrugItem(it, imageMap) {
     item_image: imageUrl,
     etc_otc: etcOtc || '전문의약품',
     source: '식약처 허가정보',
+    ingredients: extractPrmsnIngredients(it),
+    chart: cleanDrugText(it.CHART),
     efcy: extractDocPlainText(it.EE_DOC_DATA, 1400),
     use_method: extractDocPlainText(it.UD_DOC_DATA, 1400),
     atpn_warn: nb.atpn_warn,
@@ -367,6 +420,67 @@ function mapPrmsnDrugItem(it, imageMap) {
     intrc: nb.intrc,
     se: nb.se,
   };
+}
+
+// 알러지 계열 키워드 확장 사전 (대표 약물 알러지 계열 매칭)
+const ALLERGY_SYNONYM_GROUPS = [
+  ['페니실린', 'penicillin', '아목시실린', 'amoxicillin', '암피실린', 'ampicillin', '오구멘틴', '클라불란산', 'clavulanate', '아모크라', '설박탐', '피페라실린'],
+  ['세팔로스포린', '세파', 'cephalosporin', '세파클러', 'cefaclor', '세픽심', 'cefixime', '세프트리악손', '세파드록실', '세파렉신', '세푸록심', '세프디니르'],
+  ['아스피린', 'aspirin', '아세틸살리실산', 'acetylsalicylic', '살리실산', '아스트릭스'],
+  ['소염진통제', 'nsaid', '이부프로펜', 'ibuprofen', '나프록센', 'naproxen', '덱시부프로펜', '케토프로펜', '디클로페낙', '아세클로페낙', '멜록시캄', '셀레콕시브', '록소프로펜', '애드빌', '이지엔', '탁센', '부루펜'],
+  ['아세트아미노펜', 'acetaminophen', 'paracetamol', '타이레놀', '게보린', '펜잘', '써스펜'],
+  ['설파', '설폰아미드', 'sulfa', 'sulfonamide', '설파메톡사졸', '박트림', '셉트린', '설파살라진'],
+  ['암로디핀', 'amlodipine', '노바스크', '아모디핀', '아모잘탄', '트윈스타', '엑스포지'],
+  ['메트포르민', 'metformin', '글루코파지', '다이아벡스', '자누메트'],
+  ['아토르바스타틴', 'atorvastatin', '리피토', '스타틴'],
+  ['조영제', '요오드', 'iodine', '포비돈'],
+  ['유당', 'lactose', '유당수화물'],
+];
+
+function parseUserAllergies(rawAllergy) {
+  const s = String(rawAllergy ?? '').trim();
+  if (!s) return [];
+  const ignore = new Set(['없음', '없어요', '무', '해당없음', '특이사항없음', 'none', 'no', '-']);
+  return s
+    .split(/[,/·;\n]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !ignore.has(t.toLowerCase()));
+}
+
+function expandAllergyTerms(token) {
+  const lower = token.toLowerCase();
+  const terms = new Set([lower]);
+  for (const group of ALLERGY_SYNONYM_GROUPS) {
+    if (group.some((g) => lower.includes(g.toLowerCase()) || g.toLowerCase().includes(lower))) {
+      for (const g of group) terms.add(g.toLowerCase());
+    }
+  }
+  return Array.from(terms);
+}
+
+function findAllergyMatches(allergyTokens, drugName, drugInfo) {
+  if (allergyTokens.length === 0) return [];
+  const haystack = [
+    drugName,
+    drugInfo?.item_name,
+    drugInfo?.ingredients,
+    drugInfo?.atpn_warn,
+    drugInfo?.atpn,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (!haystack) return [];
+
+  const matched = [];
+  for (const allergy of allergyTokens) {
+    const terms = expandAllergyTerms(allergy);
+    const hit = terms.find((term) => term.length >= 2 && haystack.includes(term));
+    if (hit) {
+      matched.push({ allergy, matched_term: hit });
+    }
+  }
+  return matched;
 }
 
 // 식약처 2단 조회: 1차 e약은요(일반약) → 2차 의약품 제품 허가정보(전문의약품 포함)
@@ -564,6 +678,94 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     }
   });
 
+  // 약 일정 수정 (복약 캘린더 일정 수정)
+  router.patch('/api/medications/:id', async (req, res, next) => {
+    const medicationId = Number(req.params.id);
+    if (!Number.isFinite(medicationId)) return fail(res, 400, '잘못된 약 ID입니다.');
+
+    const drugName = String(req.body?.drug_name ?? '').trim();
+    const doseTime = String(req.body?.dose_time ?? '').trim();
+    const startDate = String(req.body?.start_date ?? '').trim();
+    const durationDays = Number(req.body?.duration_days);
+
+    if (!drugName || drugName.length > 100) return fail(res, 400, '약 이름을 100자 이내로 입력해 주세요.');
+    if (!isTime(doseTime)) return fail(res, 400, '복용 시간을 HH:MM 형식으로 입력해 주세요.');
+    if (!isDate(startDate)) return fail(res, 400, '복용 시작일이 올바르지 않습니다.');
+    if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > MAX_DURATION_DAYS) {
+      return fail(res, 400, `복용 기간은 1~${MAX_DURATION_DAYS}일로 입력해 주세요.`);
+    }
+    const endDate = addDays(startDate, durationDays - 1);
+
+    try {
+      const med = await findOwnMedication(pool, req.userId, medicationId);
+      if (!med) return fail(res, 404, '수정할 약을 찾을 수 없습니다.');
+
+      await pool.query(
+        `UPDATE medications
+            SET drug_name = ?, dose_time = ?, start_date = ?, end_date = ?
+          WHERE medication_id = ? AND user_id = ?`,
+        [drugName, `${doseTime}:00`, startDate, endDate, medicationId, req.userId],
+      );
+      return ok(res, {
+        medication_id: medicationId,
+        drug_name: drugName,
+        dose_time: `${doseTime}:00`,
+        reg_method: med.reg_method,
+        start_date: startDate,
+        end_date: endDate,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // 약 추가 전 사용자 알러지 성분 대조 확인
+  router.post('/api/medications/allergy-check', async (req, res, next) => {
+    const rawList = Array.isArray(req.body?.drug_names)
+      ? req.body.drug_names
+      : req.body?.drug_name
+        ? [req.body.drug_name]
+        : [];
+    const drugNames = rawList
+      .map((v) => String(v ?? '').trim())
+      .filter((v) => v.length > 0)
+      .slice(0, 10);
+
+    try {
+      const [uRows] = await pool.query('SELECT allergy FROM users WHERE user_id = ?', [req.userId]);
+      const allergyRaw = uRows[0]?.allergy ?? null;
+      const allergyTokens = parseUserAllergies(allergyRaw);
+      if (allergyTokens.length === 0 || drugNames.length === 0) {
+        return ok(res, { allergy: allergyRaw, warnings: [] });
+      }
+
+      const warnings = [];
+      await Promise.all(
+        drugNames.map(async (name) => {
+          // 1차 직접 이름 매칭, 2차 식약처 성분 정보 조회 후 매칭
+          let matches = findAllergyMatches(allergyTokens, name, null);
+          let drugInfo = null;
+          if (matches.length === 0) {
+            drugInfo = await fetchDrugInfo(name).catch(() => null);
+            matches = findAllergyMatches(allergyTokens, name, drugInfo);
+          }
+          if (matches.length > 0) {
+            warnings.push({
+              drug_name: name,
+              matched_allergies: matches.map((m) => m.allergy),
+              matched_terms: matches.map((m) => m.matched_term),
+              ingredients: drugInfo?.ingredients ?? null,
+            });
+          }
+        }),
+      );
+
+      return ok(res, { allergy: allergyRaw, warnings });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // 약 삭제 (DB 트랜잭션 — 관련 medi_logs 및 medications 동시 정리)
   router.delete('/api/medications/:id', async (req, res, next) => {
     const medicationId = Number(req.params.id);
@@ -680,7 +882,7 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     return ok(res, { drug_name: drugName });
   });
 
-  // AR 사진 판별 (M-03-1) — Gemini Vision 판별 후 dose_token 발급
+  // AR 사진 판별 (M-03-1) — 식약처 성상/성분 + Gemini Vision 엄격 일치 판별 후 dose_token 발급
   router.post('/api/medications/:id/verify', async (req, res, next) => {
     const image = req.body?.image_base64;
     if (!image) return fail(res, 400, '사진이 필요합니다.');
@@ -688,10 +890,15 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
       const med = await findOwnMedication(pool, req.userId, Number(req.params.id));
       if (!med) return fail(res, 404, '약을 찾을 수 없습니다.');
 
-      const verified = await matchPill(image, med);
+      const drugInfo =
+        image === 'DEMO_PILL_IMAGE_BASE64'
+          ? null
+          : await fetchDrugInfo(med.drug_name).catch(() => null);
+
+      const verified = await matchPill(image, med, drugInfo);
       if (!verified) return fail(res, 502, 'AI 사진 판별에 실패했어요. 다시 촬영해 주세요.');
 
-      const matched = verified.rate >= 50;
+      const matched = Boolean(verified.matched) && verified.rate >= 70;
       const doseToken = matched
         ? jwt.sign(
             { sub: String(req.userId), medication_id: med.medication_id, rate: verified.rate, purpose: 'dose' },
@@ -704,6 +911,7 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
         match_rate: verified.rate,
         dose_token: doseToken,
         reason: verified.reason,
+        detected_drug: verified.detected_drug ?? null,
       });
     } catch (err) {
       return next(err);

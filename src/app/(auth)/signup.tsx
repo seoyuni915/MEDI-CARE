@@ -596,36 +596,40 @@ export default function SignUp() {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>보호자 성명 및 관계</Text>
             <View style={styles.row}>
-              <Input
-                value={form.guardian_name}
-                onChangeText={(t) => set("guardian_name", t)}
-                onFocus={() => setFocus("guardian_name")}
-                onBlur={() => {
-                  setFocus(null);
-                  touch("guardian_name");
-                }}
-                focused={focus === "guardian_name"}
-                invalid={!!errorOf("guardian_name")}
-                placeholder="홍길동"
-                maxLength={50}
-                style={[styles.miniInput, { flex: 1.6 }]}
-                accessibilityLabel="보호자 성명, 선택 입력"
-              />
-              <Input
-                value={form.guardian_relation}
-                onChangeText={(t) => set("guardian_relation", t)}
-                onFocus={() => setFocus("guardian_relation")}
-                onBlur={() => {
-                  setFocus(null);
-                  touch("guardian_relation");
-                }}
-                focused={focus === "guardian_relation"}
-                invalid={!!errorOf("guardian_relation")}
-                placeholder="자녀 (아들)"
-                maxLength={30}
-                style={[styles.miniInput, { flex: 1 }]}
-                accessibilityLabel="보호자 관계"
-              />
+              <View style={{ flex: 1.3, minWidth: 0 }}>
+                <Input
+                  value={form.guardian_name}
+                  onChangeText={(t) => set("guardian_name", t)}
+                  onFocus={() => setFocus("guardian_name")}
+                  onBlur={() => {
+                    setFocus(null);
+                    touch("guardian_name");
+                  }}
+                  focused={focus === "guardian_name"}
+                  invalid={!!errorOf("guardian_name")}
+                  placeholder="홍길동"
+                  maxLength={50}
+                  style={[styles.miniInput, styles.guardianInput]}
+                  accessibilityLabel="보호자 성명, 선택 입력"
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Input
+                  value={form.guardian_relation}
+                  onChangeText={(t) => set("guardian_relation", t)}
+                  onFocus={() => setFocus("guardian_relation")}
+                  onBlur={() => {
+                    setFocus(null);
+                    touch("guardian_relation");
+                  }}
+                  focused={focus === "guardian_relation"}
+                  invalid={!!errorOf("guardian_relation")}
+                  placeholder="자녀 (아들)"
+                  maxLength={30}
+                  style={[styles.miniInput, styles.guardianInput]}
+                  accessibilityLabel="보호자 관계"
+                />
+              </View>
             </View>
             <ErrorText>
               {errorOf("guardian_name") ?? errorOf("guardian_relation")}
@@ -789,10 +793,16 @@ const styles = StyleSheet.create({
   chipTextOn: { color: colors.white },
   miniInput: {
     height: 50,
+    minWidth: 0,
+    paddingHorizontal: 14,
     borderRadius: 8,
     borderColor: colors.faint,
     backgroundColor: colors.white,
     fontWeight: "500",
+  },
+  guardianInput: {
+    width: "100%",
+    fontSize: 15,
   },
   terms: {
     padding: 16,

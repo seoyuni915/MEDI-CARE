@@ -86,6 +86,7 @@ export function MonthCalendar({
   onSelect,
   onPrev,
   onNext,
+  onToday,
 }: {
   year: number;
   month: number;
@@ -95,6 +96,7 @@ export function MonthCalendar({
   onSelect: (dateKey: string) => void;
   onPrev: () => void;
   onNext: () => void;
+  onToday?: () => void;
 }) {
   const today = todayKey();
   return (
@@ -104,6 +106,17 @@ export function MonthCalendar({
           {year}년 {month}월
         </Text>
         <View style={s.calNav}>
+          {onToday ? (
+            <Pressable
+              onPress={onToday}
+              accessibilityRole="button"
+              accessibilityLabel="오늘 날짜로 이동"
+              hitSlop={8}
+              style={s.todayChip}
+            >
+              <Text style={s.todayChipText}>오늘</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={onPrev}
             accessibilityRole="button"
@@ -135,6 +148,7 @@ export function MonthCalendar({
       <View style={s.grid}>
         {cells.map((cell) => {
           const isSel = cell.dateKey === selected;
+          const isToday = cell.inMonth && cell.dateKey === today;
           const dot = cell.inMonth ? dotOf(cell.dateKey) : 'none';
           return (
             <Pressable
@@ -143,31 +157,42 @@ export function MonthCalendar({
               onPress={() => onSelect(cell.dateKey)}
               accessibilityRole="button"
               accessibilityState={{ selected: isSel }}
-              accessibilityLabel={`${cell.day}일${cell.dateKey === today ? ', 오늘' : ''}`}
+              accessibilityLabel={`${cell.day}일${isToday ? ', 오늘' : ''}`}
               style={s.cell}
             >
-              <View style={[s.dayCircle, isSel && s.daySelected]}>
+              <View
+                style={[
+                  s.dayCircle,
+                  isToday && !isSel && s.dayToday,
+                  isSel && s.daySelected,
+                ]}
+              >
                 <Text
                   style={[
                     s.dayText,
                     !cell.inMonth && s.dayOut,
+                    isToday && !isSel && s.dayTextToday,
                     isSel && s.dayTextSelected,
                   ]}
                 >
                   {cell.day}
                 </Text>
               </View>
-              <View
-                style={[
-                  s.dot,
-                  dot === 'missed' && { backgroundColor: medColors.dotMissed },
-                  dot === 'partial' && {
-                    backgroundColor: medColors.dotTaken,
-                    opacity: 0.4,
-                  },
-                  dot === 'all' && { backgroundColor: medColors.dotTaken },
-                ]}
-              />
+              {isToday ? (
+                <Text style={s.todayLabel}>오늘</Text>
+              ) : (
+                <View
+                  style={[
+                    s.dot,
+                    dot === 'missed' && { backgroundColor: medColors.dotMissed },
+                    dot === 'partial' && {
+                      backgroundColor: medColors.dotTaken,
+                      opacity: 0.4,
+                    },
+                    dot === 'all' && { backgroundColor: medColors.dotTaken },
+                  ]}
+                />
+              )}
             </Pressable>
           );
         })}
@@ -218,6 +243,16 @@ const s = StyleSheet.create({
   calTitle: { fontSize: 17, fontWeight: '800', color: colors.ink },
   calNav: { flexDirection: 'row', alignItems: 'center' },
   calNavText: { fontSize: 14, fontWeight: '600', color: colors.muted },
+  todayChip: {
+    marginRight: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: '#E6F7F2',
+    borderWidth: 1,
+    borderColor: '#99E2D0',
+  },
+  todayChipText: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
   week: { flexDirection: 'row', marginBottom: 4 },
   weekText: {
     width: `${100 / 7}%`,
@@ -231,7 +266,7 @@ const s = StyleSheet.create({
     width: `${100 / 7}%`,
     alignItems: 'center',
     paddingVertical: 3,
-    minHeight: 44,
+    minHeight: 48,
   },
   dayCircle: {
     width: 34,
@@ -240,9 +275,21 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  dayToday: {
+    borderWidth: 2,
+    borderColor: '#1E9886',
+    backgroundColor: '#E6F7F2',
+  },
   daySelected: { backgroundColor: '#1E9886' },
   dayText: { fontSize: 14, fontWeight: '600', color: colors.ink2 },
   dayOut: { color: colors.faint },
+  dayTextToday: { color: '#0F766E', fontWeight: '800' },
   dayTextSelected: { color: colors.white, fontWeight: '800' },
+  todayLabel: {
+    marginTop: 1,
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#0F766E',
+  },
   dot: { width: 6, height: 6, borderRadius: 3, marginTop: 2 },
 });

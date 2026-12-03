@@ -81,24 +81,38 @@ export default function Home() {
   const targetKcal = summary?.target_kcal ?? 1800;
   const nextMed = summary?.next_med ?? null;
 
-  // 오늘의 건강·복약 진행률 계산 (복약 일정들 + 오늘 식단 기록 1건 기준)
-  const totalTasks = medsTotal + 1;
-  const doneTasks = medsTaken + (dietsCount > 0 ? 1 : 0);
+  const hasAnyRecord = medsTotal > 0 || dietsCount > 0;
+  // 오늘의 건강·복약 진행률 계산 (복약 일정 + 식단 기록 기준)
+  const totalTasks = hasAnyRecord ? medsTotal + (dietsCount > 0 ? 1 : 0) : 0;
+  const doneTasks = hasAnyRecord ? medsTaken + (dietsCount > 0 ? 1 : 0) : 0;
   const progressPct =
     totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : 0;
 
-  const summaryHeadline =
-    medsTotal === 0 && dietsCount === 0
-      ? '오늘의 첫 건강 · 복약 기록을 시작해 보세요'
+  const summaryBadgeLabel = !data
+    ? '불러오는 중'
+    : !hasAnyRecord
+      ? '기록 전'
+      : `${doneTasks} / ${totalTasks} 완료`;
+
+  const summaryHeadline = !data
+    ? '오늘의 건강 · 복약 내역을 불러오고 있어요'
+    : !hasAnyRecord
+      ? '아직 오늘 기록된 건강 · 복약 내역이 없어요'
       : medsTotal > 0 && medsTaken >= medsTotal && dietsCount > 0
         ? '오늘 예정된 복약과 식단 기록을 모두 마쳤어요!'
-        : `오늘 복약 ${medsTaken}/${medsTotal}회 · 식단 ${dietsCount}끼 기록`;
+        : medsTotal > 0
+          ? `오늘 복약 ${medsTaken}/${medsTotal}회 · 식단 ${dietsCount}끼 기록`
+          : `오늘 식단 ${dietsCount}끼 기록 (${totalKcal.toLocaleString()} kcal)`;
 
-  const summarySubText = nextMed
-    ? `다음 복약 ${nextMed.dose_time} · ${nextMed.drug_name}`
-    : medsTotal > 0
-      ? `오늘 복약 완료 · 섭취 ${totalKcal.toLocaleString()} / ${targetKcal.toLocaleString()} kcal`
-      : `섭취 ${totalKcal.toLocaleString()} / 목표 ${targetKcal.toLocaleString()} kcal · 복약 일정을 등록해 보세요`;
+  const summarySubText = !data
+    ? '잠시만 기다려 주세요'
+    : !hasAnyRecord
+      ? '아래 메뉴에서 식단이나 복약 일정을 등록해 시작해 보세요'
+      : nextMed
+        ? `다음 복약 ${nextMed.dose_time} · ${nextMed.drug_name}`
+        : medsTotal > 0
+          ? `오늘 복약 완료 · 섭취 ${totalKcal.toLocaleString()} / ${targetKcal.toLocaleString()} kcal`
+          : `섭취 ${totalKcal.toLocaleString()} / 권장 ${targetKcal.toLocaleString()} kcal`;
 
   const allMedsDone = medsTotal > 0 && medsTaken >= medsTotal;
   const dietDone = dietsCount > 0;
@@ -160,9 +174,7 @@ export default function Home() {
           <View style={styles.summaryTopRow}>
             <Text style={styles.summaryLabel}>오늘의 건강·복약 요약</Text>
             <View style={styles.summaryBadge}>
-              <Text style={styles.summaryBadgeText}>
-                {doneTasks} / {totalTasks} 완료
-              </Text>
+              <Text style={styles.summaryBadgeText}>{summaryBadgeLabel}</Text>
             </View>
           </View>
 
