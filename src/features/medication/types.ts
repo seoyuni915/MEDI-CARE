@@ -10,11 +10,13 @@ export interface MedicationItem extends Medication {
 
 export type DoseLog = MediLog;
 
-// 식약처 의약품개요정보(e약은요)에서 가져온 약 정보
+// 식약처 의약품개요정보(e약은요) · 의약품 제품 허가정보에서 가져온 약 정보
 export interface DrugInfo {
   item_name: string | null;
   entp_name?: string | null; // 제조/판매사
   item_image?: string | null; // 낱알 이미지 URL
+  etc_otc?: string | null; // 전문의약품 / 일반의약품
+  source?: string | null; // 식약처 e약은요 / 식약처 허가정보
   efcy: string | null; // 효능
   use_method: string | null; // 사용법
   atpn_warn: string | null; // 주의사항 경고

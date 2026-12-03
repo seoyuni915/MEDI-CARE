@@ -9,8 +9,10 @@ const REG_METHODS = ['OCR', 'QR', 'MANUAL'];
 const DOSE_TOKEN_TTL = '10m';
 const MAX_DURATION_DAYS = 365;
 
-// 식약처 의약품개요정보(e약은요) — server/.env의 MFDS_SERVICE_KEY 필요
-const MFDS_URL = 'https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList';
+// 식약처 1차: 의약품개요정보(e약은요 — 일반의약품 중심)
+const MFDS_EASY_URL = 'https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList';
+// 식약처 2차: 의약품 제품 허가정보(전문의약품 포함 전체 허가 의약품)
+const MFDS_PRMSN_URL = 'https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService07/getDrugPrdtPrmsnDtlInq06';
 
 // ───────────────────── 유틸 ─────────────────────
 
@@ -171,17 +173,91 @@ function normalizeMfdsKey(rawKey) {
 function cleanDrugText(raw) {
   if (raw == null) return null;
   const cleaned = String(raw)
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/(p|paragraph|article|section|div|li|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return cleaned || null;
+}
+
+function truncateText(text, maxLen = 2000) {
+  if (!text) return null;
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen).trim()}…`;
+}
+
+// 식약처 허가정보 XML(EE_DOC_DATA, UD_DOC_DATA, NB_DOC_DATA)에서 ARTICLE 단위 추출
+function parseMfdsDocArticles(xmlStr) {
+  if (!xmlStr || typeof xmlStr !== 'string') return [];
+  const articles = [];
+  const articleRegex = /<ARTICLE\b[^>]*title="([^"]*)"[^>]*>([\s\S]*?)<\/ARTICLE>/gi;
+  let match;
+  while ((match = articleRegex.exec(xmlStr)) !== null) {
+    const title = cleanDrugText(match[1]) || '';
+    const body = cleanDrugText(match[2]) || '';
+    if (title || body) {
+      articles.push({ title, body });
+    }
+  }
+  return articles;
+}
+
+function extractDocPlainText(xmlStr, maxLen = 1800) {
+  const articles = parseMfdsDocArticles(xmlStr);
+  if (articles.length > 0) {
+    const joined = articles
+      .map((a) => (a.title && a.body ? `[${a.title}]\n${a.body}` : a.body || a.title))
+      .join('\n\n');
+    return truncateText(joined, maxLen);
+  }
+  return truncateText(cleanDrugText(xmlStr), maxLen);
+}
+
+// NB_DOC_DATA(사용상의 주의사항)에서 경고/부작용/상호작용/일반주의 분리
+function splitNbDocSections(nbXml) {
+  const articles = parseMfdsDocArticles(nbXml);
+  if (articles.length === 0) {
+    return {
+      atpn_warn: null,
+      atpn: truncateText(cleanDrugText(nbXml), 1800),
+      intrc: null,
+      se: null,
+    };
+  }
+  const warnList = [];
+  const seList = [];
+  const intrcList = [];
+  const atpnList = [];
+
+  for (const a of articles) {
+    const entry = a.title && a.body ? `${a.title}\n${a.body}` : a.body || a.title;
+    if (!entry) continue;
+    if (/이상반응|부작용/.test(a.title)) {
+      seList.push(entry);
+    } else if (/상호작용|병용/.test(a.title)) {
+      intrcList.push(entry);
+    } else if (/경고|투여하지\s*말/.test(a.title)) {
+      warnList.push(entry);
+    } else {
+      atpnList.push(entry);
+    }
+  }
+
+  return {
+    atpn_warn: truncateText(warnList.join('\n\n'), 1500),
+    atpn: truncateText(atpnList.join('\n\n'), 1800),
+    intrc: truncateText(intrcList.join('\n\n'), 1500),
+    se: truncateText(seList.join('\n\n'), 1500),
+  };
 }
 
 function buildDrugSearchCandidates(drugName) {
@@ -204,17 +280,11 @@ function buildDrugSearchCandidates(drugName) {
   return candidates;
 }
 
-async function queryMfdsList(serviceKey, itemName, numOfRows = 1) {
-  const params = new URLSearchParams({
-    serviceKey,
-    itemName,
-    type: 'json',
-    pageNo: '1',
-    numOfRows: String(numOfRows),
-  });
-  const res = await fetch(`${MFDS_URL}?${params.toString()}`);
+async function queryMfdsEndpoint(url, queryParams, label) {
+  const params = new URLSearchParams(queryParams);
+  const res = await fetch(`${url}?${params.toString()}`);
   if (!res.ok) {
-    console.warn(`[MFDS] HTTP ${res.status} for itemName="${itemName}"`);
+    console.warn(`[MFDS:${label}] HTTP ${res.status}`);
     return [];
   }
   const text = await res.text();
@@ -223,12 +293,12 @@ async function queryMfdsList(serviceKey, itemName, numOfRows = 1) {
     json = JSON.parse(text);
   } catch {
     const errMatch = /<returnAuthMsg>([^<]+)<\/returnAuthMsg>/.exec(text);
-    console.warn(`[MFDS] Non-JSON response: ${errMatch ? errMatch[1] : 'parse_error'}`);
+    console.warn(`[MFDS:${label}] Non-JSON response: ${errMatch ? errMatch[1] : 'parse_error'}`);
     return [];
   }
   const resultCode = json?.header?.resultCode;
   if (resultCode && resultCode !== '00') {
-    console.warn(`[MFDS] API error code=${resultCode} msg=${json?.header?.resultMsg || ''}`);
+    console.warn(`[MFDS:${label}] API error code=${resultCode} msg=${json?.header?.resultMsg || ''}`);
     return [];
   }
   const items = json?.body?.items;
@@ -238,11 +308,13 @@ async function queryMfdsList(serviceKey, itemName, numOfRows = 1) {
   return [];
 }
 
-function mapMfdsItem(it) {
+function mapEasyDrugItem(it) {
   return {
     item_name: cleanDrugText(it.itemName),
     entp_name: cleanDrugText(it.entpName),
     item_image: it.itemImage ? String(it.itemImage).trim() : null,
+    etc_otc: '일반의약품',
+    source: '식약처 e약은요',
     efcy: cleanDrugText(it.efcyQesitm),
     use_method: cleanDrugText(it.useMethodQesitm),
     atpn_warn: cleanDrugText(it.atpnWarnQesitm),
@@ -252,15 +324,53 @@ function mapMfdsItem(it) {
   };
 }
 
-// 식약처에서 약 이름으로 첫 번째 결과를 찾는다 (용량/공백 제거 폴백 포함)
+function mapPrmsnDrugItem(it) {
+  const nb = splitNbDocSections(it.NB_DOC_DATA);
+  const etcOtc = cleanDrugText(it.ETC_OTC_CODE);
+  return {
+    item_name: cleanDrugText(it.ITEM_NAME),
+    entp_name: cleanDrugText(it.ENTP_NAME),
+    item_image: null,
+    etc_otc: etcOtc || '전문의약품',
+    source: '식약처 허가정보',
+    efcy: extractDocPlainText(it.EE_DOC_DATA, 1400),
+    use_method: extractDocPlainText(it.UD_DOC_DATA, 1400),
+    atpn_warn: nb.atpn_warn,
+    atpn: nb.atpn,
+    intrc: nb.intrc,
+    se: nb.se,
+  };
+}
+
+// 식약처 2단 조회: 1차 e약은요(일반약) → 2차 의약품 제품 허가정보(전문의약품 포함)
 async function fetchDrugInfo(drugName) {
   const key = normalizeMfdsKey(process.env.MFDS_SERVICE_KEY);
-  if (!key) return null;
+  const prmsnKey = normalizeMfdsKey(process.env.MFDS_PRMSN_KEY || process.env.MFDS_SERVICE_KEY);
+  if (!key && !prmsnKey) return null;
+
+  const candidates = buildDrugSearchCandidates(drugName);
   try {
-    for (const candidate of buildDrugSearchCandidates(drugName)) {
-      const list = await queryMfdsList(key, candidate, 1);
-      if (list.length > 0) {
-        return mapMfdsItem(list[0]);
+    // 1차: e약은요 (알기 쉬운 설명 + 낱알 이미지)
+    if (key) {
+      for (const candidate of candidates) {
+        const list = await queryMfdsEndpoint(
+          MFDS_EASY_URL,
+          { serviceKey: key, itemName: candidate, type: 'json', pageNo: '1', numOfRows: '1' },
+          'e약은요',
+        );
+        if (list.length > 0) return mapEasyDrugItem(list[0]);
+      }
+    }
+
+    // 2차: 의약품 제품 허가정보 (전문의약품 4만+종)
+    if (prmsnKey) {
+      for (const candidate of candidates) {
+        const list = await queryMfdsEndpoint(
+          MFDS_PRMSN_URL,
+          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '1' },
+          '허가정보',
+        );
+        if (list.length > 0) return mapPrmsnDrugItem(list[0]);
       }
     }
     return null;
@@ -270,23 +380,61 @@ async function fetchDrugInfo(drugName) {
   }
 }
 
-// 식약처 약품 검색 (최대 10건)
+// 식약처 약품 통합 검색 (e약은요 일반약 + 허가정보 전문의약품, 최대 10건)
 async function searchDrugInfoList(query) {
   const key = normalizeMfdsKey(process.env.MFDS_SERVICE_KEY);
-  if (!key) return { configured: false, items: [] };
+  const prmsnKey = normalizeMfdsKey(process.env.MFDS_PRMSN_KEY || process.env.MFDS_SERVICE_KEY);
+  if (!key && !prmsnKey) return { configured: false, items: [] };
   const trimmed = String(query ?? '').trim();
   if (!trimmed) return { configured: true, items: [] };
+
+  const candidates = buildDrugSearchCandidates(trimmed);
+  const merged = [];
+  const seenNames = new Set();
+
+  const pushUnique = (item) => {
+    const k = String(item.item_name || '').trim();
+    if (!k || seenNames.has(k)) return;
+    seenNames.add(k);
+    merged.push(item);
+  };
+
   try {
-    for (const candidate of buildDrugSearchCandidates(trimmed)) {
-      const list = await queryMfdsList(key, candidate, 10);
-      if (list.length > 0) {
-        return { configured: true, items: list.map(mapMfdsItem) };
+    // 1차: e약은요 검색
+    if (key) {
+      for (const candidate of candidates) {
+        const list = await queryMfdsEndpoint(
+          MFDS_EASY_URL,
+          { serviceKey: key, itemName: candidate, type: 'json', pageNo: '1', numOfRows: '6' },
+          'e약은요',
+        );
+        if (list.length > 0) {
+          for (const it of list) pushUnique(mapEasyDrugItem(it));
+          break;
+        }
       }
     }
-    return { configured: true, items: [] };
+
+    // 2차: 전문의약품 포함 의약품 제품 허가정보 검색 (10건 채울 때까지)
+    if (prmsnKey && merged.length < 10) {
+      const need = 10 - merged.length;
+      for (const candidate of candidates) {
+        const list = await queryMfdsEndpoint(
+          MFDS_PRMSN_URL,
+          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: String(need) },
+          '허가정보',
+        );
+        if (list.length > 0) {
+          for (const it of list) pushUnique(mapPrmsnDrugItem(it));
+          break;
+        }
+      }
+    }
+
+    return { configured: true, items: merged.slice(0, 10) };
   } catch (err) {
     console.warn('[MFDS] search error:', err.code || err.message);
-    return { configured: true, items: [] };
+    return { configured: true, items: merged };
   }
 }
 

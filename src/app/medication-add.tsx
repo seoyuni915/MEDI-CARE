@@ -753,7 +753,7 @@ export default function MedicationAdd() {
             </View>
 
             <View style={styles.quickChipRow}>
-              {['타이레놀', '게보린', '아스피린', '판피린'].map((kw) => (
+              {['타이레놀', '노바스크', '메트포르민', '리피토'].map((kw) => (
                 <Pressable
                   key={kw}
                   onPress={() => {

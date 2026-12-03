@@ -497,18 +497,18 @@ export default function MedicationTabScreen() {
             <View style={styles.mfdsHeadRow}>
               <Text style={styles.mfdsHeadTitle}>🔍 식약처 의약품 검색</Text>
               <View style={styles.mfdsLiveBadge}>
-                <Text style={styles.mfdsLiveBadgeText}>e약은요 실시간</Text>
+                <Text style={styles.mfdsLiveBadgeText}>전문·일반의약품</Text>
               </View>
             </View>
             <Text style={styles.mfdsHeadSub}>
-              궁금한 약 이름을 검색해 효능·복용법·부작용·병용금기를 바로 확인하세요
+              처방약(전문의약품)부터 일반약까지 효능·복용법·부작용·병용금기를 바로 확인하세요
             </Text>
 
             <View style={styles.mfdsInputRow}>
               <TextInput
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder="예: 타이레놀, 게보린, 아스피린"
+                placeholder="예: 타이레놀, 노바스크, 메트포르민"
                 placeholderTextColor={colors.muted}
                 returnKeyType="search"
                 onSubmitEditing={() => void runSearch()}
@@ -532,7 +532,7 @@ export default function MedicationTabScreen() {
             </View>
 
             <View style={styles.mfdsChipRow}>
-              {['타이레놀', '게보린', '아스피린', '판피린'].map((kw) => (
+              {['타이레놀', '노바스크', '메트포르민', '리피토'].map((kw) => (
                 <Pressable
                   key={kw}
                   onPress={() => {
@@ -714,7 +714,8 @@ export default function MedicationTabScreen() {
                             <View style={styles.expandedTopBar}>
                               <View style={styles.mfdsLiveBadge}>
                                 <Text style={styles.mfdsLiveBadgeText}>
-                                  식약처 e약은요 핵심 요약
+                                  {info.source || '식약처 공식 정보'}
+                                  {info.etc_otc ? ` · ${info.etc_otc}` : ''}
                                 </Text>
                               </View>
                               <Pressable

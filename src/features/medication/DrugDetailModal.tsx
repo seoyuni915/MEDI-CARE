@@ -44,7 +44,10 @@ export function DrugDetailModal({
         <View style={styles.card}>
           <View style={styles.header}>
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>식약처 e약은요 공식 정보</Text>
+              <Text style={styles.badgeText}>
+                {info?.source || '식약처 공식 의약품 정보'}
+                {info?.etc_otc ? ` · ${info.etc_otc}` : ''}
+              </Text>
             </View>
             <Pressable
               onPress={onClose}
