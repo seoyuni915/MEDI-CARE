@@ -1,4 +1,5 @@
 // MEDI:CARE API 서버 — 온보딩·인증·응급수첩·메인홈 (PRD 5.1, 5.2)
+const fs = require("fs");
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
@@ -1985,6 +1986,15 @@ app.use(
     requireAuth,
   }),
 );
+
+// ───────────────────── 웹 앱 정적 배포 서빙 (server/public) ─────────────────────
+const WEB_PUBLIC_DIR = path.join(__dirname, "public");
+if (fs.existsSync(WEB_PUBLIC_DIR)) {
+  app.use(express.static(WEB_PUBLIC_DIR));
+  app.get(/^(?!\/api(?:\/|$)|\/uploads(?:\/|$)).*/, (_req, res) => {
+    res.sendFile(path.join(WEB_PUBLIC_DIR, "index.html"));
+  });
+}
 
 // ───────────────────── 에러 처리 ─────────────────────
 

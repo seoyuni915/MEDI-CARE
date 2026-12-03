@@ -1,11 +1,23 @@
+import { Platform } from "react-native";
 import Constants from "expo-constants";
 
-// EXPO_PUBLIC_API_URL이 설정되어 있으면 우선 사용(EC2 배포용), 없으면 로컬 개발 서버(:3000) 자동 연결
-const envApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
-const debuggerHost = Constants.expoConfig?.hostUri?.split(":")[0];
-export const API_BASE_URL =
-  envApiUrl ||
-  (debuggerHost ? `http://${debuggerHost}:3000` : "http://localhost:3000");
+function resolveApiBaseUrl(): string {
+  // 배포된 웹 앱(Express 서버에서 직접 서빙 중, 개발 포트 8081 제외)은 현재 도메인/IP를 그대로 사용
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    const { origin, port } = window.location;
+    if (origin && origin.startsWith("http") && port !== "8081") {
+      return origin.replace(/\/+$/, "");
+    }
+  }
+  // EXPO_PUBLIC_API_URL이 설정되어 있으면 우선 사용(EC2 배포용), 없으면 로컬 개발 서버(:3000) 자동 연결
+  const envApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
+  if (envApiUrl) return envApiUrl;
+
+  const debuggerHost = Constants.expoConfig?.hostUri?.split(":")[0];
+  return debuggerHost ? `http://${debuggerHost}:3000` : "http://localhost:3000";
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 // 서버 응답 형식: { success, data?, message? }
 export interface ApiResponse<T> {
