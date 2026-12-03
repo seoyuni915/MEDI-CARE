@@ -11,8 +11,9 @@ const MAX_DURATION_DAYS = 365;
 
 // 식약처 1차: 의약품개요정보(e약은요 — 일반의약품 중심)
 const MFDS_EASY_URL = 'https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList';
-// 식약처 2차: 의약품 제품 허가정보(전문의약품 포함 전체 허가 의약품)
-const MFDS_PRMSN_URL = 'https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08';
+// 식약처 2차: 의약품 제품 허가정보(전문의약품 포함 전체 허가 의약품 — 상세 + 목록 낱알 이미지 병합)
+const MFDS_PRMSN_DTL_URL = 'https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08';
+const MFDS_PRMSN_LIST_URL = 'https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnInq08';
 
 // ───────────────────── 유틸 ─────────────────────
 
@@ -330,13 +331,33 @@ function mapEasyDrugItem(it) {
   };
 }
 
-function mapPrmsnDrugItem(it) {
+function buildPrmsnImageMap(listItems) {
+  const bySeq = new Map();
+  const byName = new Map();
+  for (const it of listItems || []) {
+    const img = it?.BIG_PRDT_IMG_URL ? String(it.BIG_PRDT_IMG_URL).trim() : '';
+    if (!img) continue;
+    const seq = it?.ITEM_SEQ ? String(it.ITEM_SEQ).trim() : '';
+    const name = cleanDrugText(it?.ITEM_NAME);
+    if (seq && !bySeq.has(seq)) bySeq.set(seq, img);
+    if (name && !byName.has(name)) byName.set(name, img);
+  }
+  return { bySeq, byName };
+}
+
+function mapPrmsnDrugItem(it, imageMap) {
   const nb = splitNbDocSections(it.NB_DOC_DATA);
   const etcOtc = cleanDrugText(it.ETC_OTC_CODE);
+  const seq = it?.ITEM_SEQ ? String(it.ITEM_SEQ).trim() : '';
+  const itemName = cleanDrugText(it.ITEM_NAME);
+  const imageUrl =
+    (seq && imageMap?.bySeq.get(seq)) ||
+    (itemName && imageMap?.byName.get(itemName)) ||
+    null;
   return {
-    item_name: cleanDrugText(it.ITEM_NAME),
+    item_name: itemName,
     entp_name: cleanDrugText(it.ENTP_NAME),
-    item_image: null,
+    item_image: imageUrl,
     etc_otc: etcOtc || '전문의약품',
     source: '식약처 허가정보',
     efcy: extractDocPlainText(it.EE_DOC_DATA, 1400),
@@ -368,17 +389,25 @@ async function fetchDrugInfo(drugName) {
       }
     }
 
-    // 2차: 의약품 제품 허가정보 (전문의약품 4만+종) — 정상 허가 품목 우선 선택
+    // 2차: 의약품 제품 허가정보 (전문의약품 4만+종) — 상세 + 목록 이미지 병렬 조회, 정상 허가 품목 우선
     if (prmsnKey) {
       for (const candidate of candidates) {
-        const list = await queryMfdsEndpoint(
-          MFDS_PRMSN_URL,
-          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '5' },
-          '허가정보',
-        );
-        if (list.length > 0) {
-          const active = list.find((it) => String(it.CANCEL_NAME || '').trim() === '정상') || list[0];
-          return mapPrmsnDrugItem(active);
+        const [dtlList, imgList] = await Promise.all([
+          queryMfdsEndpoint(
+            MFDS_PRMSN_DTL_URL,
+            { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '5' },
+            '허가정보상세',
+          ),
+          queryMfdsEndpoint(
+            MFDS_PRMSN_LIST_URL,
+            { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '10' },
+            '허가정보목록',
+          ).catch(() => []),
+        ]);
+        if (dtlList.length > 0) {
+          const imageMap = buildPrmsnImageMap(imgList);
+          const active = dtlList.find((it) => String(it.CANCEL_NAME || '').trim() === '정상') || dtlList[0];
+          return mapPrmsnDrugItem(active, imageMap);
         }
       }
     }
@@ -424,21 +453,30 @@ async function searchDrugInfoList(query) {
       }
     }
 
-    // 2차: 전문의약품 포함 의약품 제품 허가정보 검색 (10건 채울 때까지, 정상 허가 품목 우선)
+    // 2차: 전문의약품 포함 의약품 제품 허가정보 검색 (10건 채울 때까지, 상세 + 목록 이미지 병렬 조회)
     if (prmsnKey && merged.length < 10) {
       const need = 10 - merged.length;
+      const rows = String(Math.min(need + 5, 15));
       for (const candidate of candidates) {
-        const list = await queryMfdsEndpoint(
-          MFDS_PRMSN_URL,
-          { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: String(Math.min(need + 5, 15)) },
-          '허가정보',
-        );
-        if (list.length > 0) {
-          const active = list.filter((it) => String(it.CANCEL_NAME || '').trim() === '정상');
-          const ordered = active.length > 0 ? active : list;
+        const [dtlList, imgList] = await Promise.all([
+          queryMfdsEndpoint(
+            MFDS_PRMSN_DTL_URL,
+            { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: rows },
+            '허가정보상세',
+          ),
+          queryMfdsEndpoint(
+            MFDS_PRMSN_LIST_URL,
+            { serviceKey: prmsnKey, item_name: candidate, type: 'json', pageNo: '1', numOfRows: '20' },
+            '허가정보목록',
+          ).catch(() => []),
+        ]);
+        if (dtlList.length > 0) {
+          const imageMap = buildPrmsnImageMap(imgList);
+          const active = dtlList.filter((it) => String(it.CANCEL_NAME || '').trim() === '정상');
+          const ordered = active.length > 0 ? active : dtlList;
           for (const it of ordered) {
             if (merged.length >= 10) break;
-            pushUnique(mapPrmsnDrugItem(it));
+            pushUnique(mapPrmsnDrugItem(it, imageMap));
           }
           break;
         }
