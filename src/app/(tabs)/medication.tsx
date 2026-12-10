@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -23,6 +23,7 @@ import {
   fetchMedications,
   fetchMonthLogs,
   searchDrugs,
+  suggestDrugs,
   updateMedication,
 } from '@/features/medication/api';
 import {
@@ -33,6 +34,7 @@ import {
   medStyles,
 } from '@/features/medication/components';
 import { DrugDetailModal } from '@/features/medication/DrugDetailModal';
+import { TimePickerModal } from '@/features/medication/TimePickerModal';
 import {
   setupNotificationHandler,
   syncDoseReminders,
@@ -51,6 +53,7 @@ import {
 import type {
   DoseLog,
   DrugInfo,
+  DrugSuggestion,
   MedicationItem,
   ScheduleItem,
 } from '@/features/medication/types';
@@ -103,6 +106,14 @@ const diffDaysInclusive = (start?: string | null, end?: string | null) => {
   return Math.max(1, Math.min(365, Math.round((e - s) / 86400000) + 1));
 };
 
+const getTimePeriodLabel = (hhmm: string) => {
+  const h = Number(hhmm.slice(0, 2));
+  if (h >= 5 && h < 11) return '아침약';
+  if (h >= 11 && h < 16) return '점심약';
+  if (h >= 16 && h < 21) return '저녁약';
+  return '취침전 약';
+};
+
 export default function MedicationTabScreen() {
   const [segment, setSegment] = useState<'calendar' | 'info'>('calendar');
 
@@ -133,16 +144,59 @@ export default function MedicationTabScreen() {
   const [editDays, setEditDays] = useState('7');
   const [editError, setEditError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
+  const [editTimePickerOpen, setEditTimePickerOpen] = useState(false);
+
+  // 복약 캘린더 묶음 카드 상세보기 펼침 상태 (key = HH:MM)
+  const [expandedSlotTimes, setExpandedSlotTimes] = useState<Record<string, boolean>>({});
 
   // 약 정보 탭 아코디언 (선택한 약 종류만 펼쳐서 표시)
   const [expandedDrugKey, setExpandedDrugKey] = useState<string | null>(null);
 
-  // 식약처 실시간 검색 상태 (약 정보 탭)
+  // 식약처 실시간 검색 + 자동완성 상태 (약 정보 탭)
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<DrugInfo[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchDone, setSearchDone] = useState(false);
+  const [searchSuggestions, setSearchSuggestions] = useState<DrugSuggestion[]>([]);
+  const [searchSuggestLoading, setSearchSuggestLoading] = useState(false);
+  const [searchSuggestOpen, setSearchSuggestOpen] = useState(false);
+  const searchSuggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSuggestSeqRef = useRef(0);
+
+  const triggerSearchSuggest = (text: string) => {
+    const q = text.trim();
+    if (searchSuggestTimerRef.current) clearTimeout(searchSuggestTimerRef.current);
+    if (q.length < 1) {
+      setSearchSuggestions([]);
+      setSearchSuggestOpen(false);
+      setSearchSuggestLoading(false);
+      return;
+    }
+    setSearchSuggestOpen(true);
+    setSearchSuggestLoading(true);
+    const seq = ++searchSuggestSeqRef.current;
+    searchSuggestTimerRef.current = setTimeout(async () => {
+      try {
+        const items = await suggestDrugs(q);
+        if (searchSuggestSeqRef.current !== seq) return;
+        setSearchSuggestions(items ?? []);
+      } catch {
+        if (searchSuggestSeqRef.current !== seq) return;
+        setSearchSuggestions([]);
+      } finally {
+        if (searchSuggestSeqRef.current === seq) {
+          setSearchSuggestLoading(false);
+        }
+      }
+    }, 240);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (searchSuggestTimerRef.current) clearTimeout(searchSuggestTimerRef.current);
+    };
+  }, []);
 
   // 식약처 의약품 상세 모달
   const [detailModal, setDetailModal] = useState<{
@@ -153,6 +207,7 @@ export default function MedicationTabScreen() {
 
   const runSearch = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? searchQuery).trim();
+    setSearchSuggestOpen(false);
     if (!q) {
       setSearchError('검색할 약 이름을 입력해 주세요.');
       return;
@@ -247,6 +302,22 @@ export default function MedicationTabScreen() {
     [schedule],
   );
 
+  // 같은 복용시간(HH:MM) 묶음 그룹 (2개 이상이면 '아침약/점심약/저녁약' 묶음 카드 + 상세보기)
+  const scheduleGroups = useMemo(() => {
+    const map = new Map<string, ScheduleItem[]>();
+    for (const item of schedule) {
+      const t = formatDoseTime(item.medication.dose_time);
+      const list = map.get(t);
+      if (list) list.push(item);
+      else map.set(t, [item]);
+    }
+    return Array.from(map.entries()).map(([time, items]) => ({
+      time,
+      periodLabel: getTimePeriodLabel(time),
+      items,
+    }));
+  }, [schedule]);
+
   // 약 정보 탭용: 같은 이름의 약(예: 1일 3회 등록)은 한 종류로 묶어서 표시
   const groupedMeds = useMemo(() => {
     const groups = new Map<
@@ -283,6 +354,12 @@ export default function MedicationTabScreen() {
       } else {
         existing.items.push(m);
         if (!existing.times.includes(timeLabel)) existing.times.push(timeLabel);
+        if (m.start_date && (!existing.startDate || m.start_date < existing.startDate)) {
+          existing.startDate = m.start_date;
+        }
+        if (m.end_date && (!existing.endDate || m.end_date > existing.endDate)) {
+          existing.endDate = m.end_date;
+        }
         if (
           m.last_log_id &&
           (!existing.lastDosedAt ||
@@ -594,33 +671,68 @@ export default function MedicationTabScreen() {
                 </Pressable>
               ) : null}
 
-              {schedule.length === 0 ? (
+              {scheduleGroups.length === 0 ? (
                 <View style={styles.emptyDayBox}>
                   <Text style={styles.emptyDayText}>
                     이 날 예정된 복약 일정이 없어요.
                   </Text>
                 </View>
               ) : (
-                schedule.map((item) => (
-                  <DoseCard
-                    key={item.medication.medication_id}
-                    item={item}
-                    onEdit={() => openEditModal(item.medication)}
-                    onDelete={() =>
-                      setDeleteTarget({
-                        drugName: item.medication.drug_name,
-                        items: [item.medication],
-                      })
-                    }
-                    onOpenInfo={() =>
-                      setDetailModal({
-                        name: item.medication.drug_name,
-                        info: drugInfos[item.medication.medication_id] ?? null,
-                        allowAdd: false,
-                      })
-                    }
-                  />
-                ))
+                scheduleGroups.map((group) => {
+                  if (group.items.length === 1) {
+                    const item = group.items[0];
+                    return (
+                      <DoseCard
+                        key={item.medication.medication_id}
+                        item={item}
+                        onEdit={() => openEditModal(item.medication)}
+                        onDelete={() =>
+                          setDeleteTarget({
+                            drugName: item.medication.drug_name,
+                            items: [item.medication],
+                          })
+                        }
+                        onOpenInfo={() =>
+                          setDetailModal({
+                            name: item.medication.drug_name,
+                            info: drugInfos[item.medication.medication_id] ?? null,
+                            allowAdd: false,
+                          })
+                        }
+                      />
+                    );
+                  }
+                  const expanded = Boolean(expandedSlotTimes[group.time]);
+                  return (
+                    <GroupedDoseCard
+                      key={`group-${group.time}`}
+                      time={group.time}
+                      periodLabel={group.periodLabel}
+                      items={group.items}
+                      expanded={expanded}
+                      onToggle={() =>
+                        setExpandedSlotTimes((prev) => ({
+                          ...prev,
+                          [group.time]: !prev[group.time],
+                        }))
+                      }
+                      onEditItem={(med) => openEditModal(med)}
+                      onDeleteItem={(med) =>
+                        setDeleteTarget({
+                          drugName: med.drug_name,
+                          items: [med],
+                        })
+                      }
+                      onOpenInfoItem={(med) =>
+                        setDetailModal({
+                          name: med.drug_name,
+                          info: drugInfos[med.medication_id] ?? null,
+                          allowAdd: false,
+                        })
+                      }
+                    />
+                  );
+                })
               )}
 
               <View style={{ marginTop: 6 }}>{addButton}</View>
@@ -650,7 +762,15 @@ export default function MedicationTabScreen() {
             <View style={styles.mfdsInputRow}>
               <TextInput
                 value={searchQuery}
-                onChangeText={setSearchQuery}
+                onChangeText={(t) => {
+                  setSearchQuery(t);
+                  triggerSearchSuggest(t);
+                }}
+                onFocus={() => {
+                  if (searchQuery.trim().length >= 1) {
+                    triggerSearchSuggest(searchQuery);
+                  }
+                }}
                 placeholder="예: 타이레놀, 노바스크, 메트포르민"
                 placeholderTextColor={colors.muted}
                 returnKeyType="search"
@@ -673,6 +793,67 @@ export default function MedicationTabScreen() {
                 )}
               </Pressable>
             </View>
+
+            {searchSuggestOpen &&
+            (searchSuggestLoading || searchSuggestions.length > 0) ? (
+              <View style={styles.suggestBox}>
+                {searchSuggestLoading && searchSuggestions.length === 0 ? (
+                  <View style={styles.suggestLoadingRow}>
+                    <ActivityIndicator size="small" color={colors.teal} />
+                    <Text style={styles.suggestLoadingText}>
+                      &apos;{searchQuery.trim()}&apos;로 시작하는 약품 찾는 중...
+                    </Text>
+                  </View>
+                ) : (
+                  <ScrollView
+                    nestedScrollEnabled
+                    keyboardShouldPersistTaps="handled"
+                    style={styles.suggestScroll}
+                  >
+                    {searchSuggestions.map((item, sIdx) => (
+                      <Pressable
+                        key={`${item.item_name ?? 'ms'}-${sIdx}`}
+                        onPress={() => {
+                          const picked = item.item_name ?? '';
+                          setSearchQuery(picked);
+                          setSearchSuggestOpen(false);
+                          void runSearch(picked);
+                        }}
+                        style={({ pressed }) => [
+                          styles.suggestRow,
+                          sIdx > 0 && styles.suggestRowBorder,
+                          pressed && { backgroundColor: '#F1F5F9' },
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        {item.item_image ? (
+                          <Image
+                            source={{ uri: item.item_image }}
+                            style={styles.suggestImg}
+                            contentFit="contain"
+                          />
+                        ) : (
+                          <View style={styles.suggestImgFallback}>
+                            <Text style={{ fontSize: 13 }}>💊</Text>
+                          </View>
+                        )}
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.suggestName} numberOfLines={1}>
+                            {item.item_name}
+                          </Text>
+                          <Text style={styles.suggestMeta} numberOfLines={1}>
+                            {[item.etc_otc, item.entp_name]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
+                        </View>
+                        <Text style={styles.suggestPick}>검색 ›</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+            ) : null}
 
             <View style={styles.mfdsChipRow}>
               {['타이레놀', '노바스크', '메트포르민', '리피토'].map((kw) => (
@@ -1062,16 +1243,17 @@ export default function MedicationTabScreen() {
 
             <View style={styles.editTwoCol}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.editLabel}>복용 시간 (HH:MM)</Text>
-                <TextInput
-                  value={editTime}
-                  onChangeText={(t) => setEditTime(maskTimeInput(t))}
-                  placeholder="08:00"
-                  placeholderTextColor={colors.muted}
-                  keyboardType="number-pad"
-                  maxLength={5}
-                  style={styles.editInput}
-                />
+                <Text style={styles.editLabel}>복용 시간</Text>
+                <Pressable
+                  onPress={() => setEditTimePickerOpen(true)}
+                  accessibilityRole="button"
+                  style={styles.editTimeBtn}
+                >
+                  <Text style={styles.editTimeText}>
+                    🕐 {editTime || '08:00'}
+                  </Text>
+                  <Text style={styles.editTimeChev}>▾</Text>
+                </Pressable>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.editLabel}>복용 기간 (일)</Text>
@@ -1133,6 +1315,18 @@ export default function MedicationTabScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* 일정 수정용 시/분 스크롤 피커 */}
+      <TimePickerModal
+        visible={editTimePickerOpen}
+        value={editTime || '08:00'}
+        title="복용 시간 변경"
+        onClose={() => setEditTimePickerOpen(false)}
+        onConfirm={(hhmm) => {
+          setEditTime(hhmm);
+          setEditTimePickerOpen(false);
+        }}
+      />
 
       {/* 약 삭제 확인 중앙 팝업 모달 */}
       <Modal
@@ -1228,6 +1422,177 @@ function SummaryRow({
       <Text style={styles.summaryText} numberOfLines={2}>
         {text}
       </Text>
+    </View>
+  );
+}
+
+function GroupedDoseCard({
+  time,
+  periodLabel,
+  items,
+  expanded,
+  onToggle,
+  onEditItem,
+  onDeleteItem,
+  onOpenInfoItem,
+}: {
+  time: string;
+  periodLabel: string;
+  items: ScheduleItem[];
+  expanded: boolean;
+  onToggle: () => void;
+  onEditItem: (med: MedicationItem) => void;
+  onDeleteItem: (med: MedicationItem) => void;
+  onOpenInfoItem: (med: MedicationItem) => void;
+}) {
+  const takenCount = items.filter((i) => i.status === 'taken').length;
+  const nowItems = items.filter((i) => i.status === 'now');
+  const missedCount = items.filter((i) => i.status === 'missed').length;
+  const allTaken = takenCount === items.length;
+  const hasNow = nowItems.length > 0;
+
+  const statusText = allTaken
+    ? `복용 완료 (${takenCount}/${items.length}종 · +${takenCount * 20}P)`
+    : hasNow
+      ? takenCount > 0
+        ? `지금 복용 시간 · ${items.length - takenCount}종 남음`
+        : '지금 복용할 시간이에요'
+      : missedCount > 0
+        ? takenCount > 0
+          ? `일부 복용 (${takenCount}/${items.length}종)`
+          : '미복용'
+        : '복용 예정';
+
+  const statusColor = allTaken
+    ? '#14806C'
+    : hasNow
+      ? medColors.orange
+      : missedCount > 0
+        ? colors.error
+        : colors.muted;
+
+  return (
+    <View style={[styles.doseCard, hasNow && styles.doseCardNow]}>
+      <View style={styles.doseTopRow}>
+        <Text
+          style={[
+            styles.doseTime,
+            hasNow && { color: colors.tealDark, fontWeight: '800' },
+          ]}
+        >
+          {time}
+        </Text>
+
+        <Pressable
+          style={{ flex: 1 }}
+          onPress={onToggle}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+        >
+          <View style={styles.groupTitleRow}>
+            <Text style={styles.doseName}>{periodLabel}</Text>
+            <View style={styles.groupCountChip}>
+              <Text style={styles.groupCountText}>{items.length}종</Text>
+            </View>
+          </View>
+          <Text style={[styles.doseStatus, { color: statusColor }]}>
+            {statusText}
+          </Text>
+        </Pressable>
+
+        {hasNow ? (
+          <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/medication-scan',
+                params:
+                  nowItems.length > 1
+                    ? { ids: nowItems.map((i) => i.medication.medication_id).join(',') }
+                    : { id: String(nowItems[0].medication.medication_id) },
+              })
+            }
+            accessibilityRole="button"
+            accessibilityLabel={`${periodLabel} AR 인증`}
+            style={styles.arBtn}
+          >
+            <Text style={styles.arBtnText}>AR 인증</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.tagBtn}>
+            <Text style={styles.tagBtnText}>
+              {allTaken ? '인증됨' : missedCount > 0 ? '미복용' : '알림 대기'}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.doseActionsRow}>
+        <Pressable
+          onPress={onToggle}
+          accessibilityRole="button"
+          style={[styles.doseActionBtn, styles.groupDetailBtn]}
+        >
+          <Text style={styles.groupDetailBtnText}>
+            {expanded ? '상세 접기 ▴' : `상세보기 (${items.length}종) ▾`}
+          </Text>
+        </Pressable>
+      </View>
+
+      {expanded ? (
+        <View style={styles.groupExpandedList}>
+          {items.map((it) => {
+            const st =
+              it.status === 'taken'
+                ? '완료'
+                : it.status === 'now'
+                  ? '복용 가능'
+                  : it.status === 'missed'
+                    ? '미복용'
+                    : '예정';
+            const stColor =
+              it.status === 'taken'
+                ? '#14806C'
+                : it.status === 'now'
+                  ? medColors.orange
+                  : it.status === 'missed'
+                    ? colors.error
+                    : colors.muted;
+            return (
+              <View key={it.medication.medication_id} style={styles.groupSubRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.groupSubName} numberOfLines={2}>
+                    • {it.medication.drug_name}
+                  </Text>
+                  <Text style={[styles.groupSubStatus, { color: stColor }]}>
+                    {st}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => onOpenInfoItem(it.medication)}
+                  style={styles.slotActionBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.slotEditText}>정보</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => onEditItem(it.medication)}
+                  style={styles.slotActionBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.slotEditText}>수정</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => onDeleteItem(it.medication)}
+                  style={[styles.slotActionBtn, styles.slotDeleteBtn]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.slotDeleteText}>삭제</Text>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1648,6 +2013,86 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   editSaveText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  editTimeBtn: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#1E9886',
+    backgroundColor: '#EEFBF7',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  editTimeText: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  editTimeChev: { fontSize: 12, color: '#0F766E' },
+  groupTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  groupCountChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: '#E6F7F2',
+  },
+  groupCountText: { fontSize: 11, fontWeight: '800', color: colors.tealDark },
+  groupDetailBtn: {
+    borderColor: '#99E2D0',
+    backgroundColor: '#EEFBF7',
+  },
+  groupDetailBtnText: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
+  groupExpandedList: {
+    marginTop: 2,
+    gap: 6,
+  },
+  groupSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  groupSubName: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  groupSubStatus: { marginTop: 2, fontSize: 11, fontWeight: '700' },
+  suggestBox: {
+    marginTop: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+  },
+  suggestScroll: { maxHeight: 220 },
+  suggestLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+  },
+  suggestLoadingText: { fontSize: 12, color: '#64748B', fontWeight: '600' },
+  suggestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  suggestRowBorder: { borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  suggestImg: { width: 32, height: 32, borderRadius: 6, backgroundColor: '#F8FAFC' },
+  suggestImgFallback: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
+    backgroundColor: '#E6F7F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestName: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  suggestMeta: { marginTop: 1, fontSize: 11, color: '#64748B' },
+  suggestPick: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
   doseCardNow: {
     borderWidth: 1.5,
     borderColor: '#1E9886',

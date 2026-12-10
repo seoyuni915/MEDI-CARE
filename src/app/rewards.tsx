@@ -109,8 +109,7 @@ export default function RewardsScreen() {
   };
 
   const points = summary?.points ?? 0;
-  const totalEarned = summary?.total_earned ?? 0;
-  const totalSpent = summary?.total_spent ?? 0;
+  const todayEarned = summary?.today_earned ?? 0;
   const catalog =
     summary?.catalog && summary.catalog.length > 0
       ? summary.catalog
@@ -280,8 +279,15 @@ export default function RewardsScreen() {
           </View>
 
           <View style={styles.walletBalanceRow}>
-            <Text style={styles.walletPoints}>{points.toLocaleString()}</Text>
-            <Text style={styles.walletUnit}>P</Text>
+            <View style={styles.walletBalanceLeft}>
+              <Text style={styles.walletPoints}>{points.toLocaleString()}</Text>
+              <Text style={styles.walletUnit}>P</Text>
+            </View>
+            <View style={styles.todayEarnedPill}>
+              <Text style={styles.todayEarnedText}>
+                오늘 +{todayEarned.toLocaleString()}P
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -543,22 +549,6 @@ export default function RewardsScreen() {
         {/* 탭 3: 포인트 적립/사용 내역 */}
         {(!loading || summary) && activeTab === 'history' ? (
           <View>
-            <View style={styles.historyStatCard}>
-              <View style={styles.walletStatBox}>
-                <Text style={styles.walletStatLabel}>누적 적립</Text>
-                <Text style={styles.walletStatEarn}>
-                  +{totalEarned.toLocaleString()}P
-                </Text>
-              </View>
-              <View style={styles.walletStatDivider} />
-              <View style={styles.walletStatBox}>
-                <Text style={styles.walletStatLabel}>누적 사용</Text>
-                <Text style={styles.walletStatSpend}>
-                  -{totalSpent.toLocaleString()}P
-                </Text>
-              </View>
-            </View>
-
             <View style={styles.filterRow}>
               {(
                 [
@@ -937,8 +927,27 @@ const styles = StyleSheet.create({
   },
   walletBalanceRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  walletBalanceLeft: {
+    flexDirection: 'row',
     alignItems: 'baseline',
     gap: 4,
+  },
+  todayEarnedPill: {
+    backgroundColor: '#E6F7F2',
+    borderWidth: 1,
+    borderColor: '#99E2D0',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  todayEarnedText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F766E',
   },
   walletPoints: {
     fontSize: 34,

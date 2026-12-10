@@ -22,6 +22,7 @@ export interface RewardCatalogItem {
 
 export interface RewardSummaryResponse {
   points: number;
+  today_earned?: number;
   total_earned: number;
   total_spent: number;
   logs: RewardLog[];

@@ -17,7 +17,7 @@ import { ApiError, request } from '@/lib/api';
 import { pickImageBase64 } from '@/features/insurance/components';
 import { MEAL_PRESETS } from './constants';
 
-export type MealType = '아침' | '점심' | '저녁' | '간식';
+export type MealType = '아침' | '점심' | '저녁';
 
 interface MealRecordModalProps {
   visible: boolean;
@@ -34,7 +34,7 @@ interface MealRecordModalProps {
   onDelete: (dietId: number) => void;
 }
 
-const MEAL_TABS: MealType[] = ['아침', '점심', '저녁', '간식'];
+const MEAL_TABS: MealType[] = ['아침', '점심', '저녁'];
 
 export default function MealRecordModal({
   visible,

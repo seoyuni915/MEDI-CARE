@@ -699,13 +699,11 @@ export default function HealthScreen() {
             </Text>
           </View>
 
-          {/* 오늘의 식단 관리 (2x2 그리드: 아침·점심·저녁·간식) */}
+          {/* 오늘의 식단 관리 (3열: 아침·점심·저녁) */}
           <Text style={styles.sectionTitle}>오늘의 식단 관리</Text>
           <View style={styles.mealRow}>
-            {(['아침', '점심', '저녁', '간식'] as const).map((meal) => {
+            {(['아침', '점심', '저녁'] as const).map((meal) => {
               const info = getMealCardData(meal);
-              const titleText = meal === '간식' ? '간식' : `${meal} 식사`;
-              const emptySub = meal === '간식' ? '촬영/입력' : '촬영/입력 (+5P)';
               if (info) {
                 return (
                   <TouchableOpacity
@@ -717,7 +715,7 @@ export default function HealthScreen() {
                       setMealModalOpen(true);
                     }}
                   >
-                    <Text style={styles.mealTitle}>{titleText}</Text>
+                    <Text style={styles.mealTitle}>{meal} 식사</Text>
                     <Text style={styles.mealKcal}>
                       {info.kcalSum.toLocaleString()} kcal
                     </Text>
@@ -738,7 +736,7 @@ export default function HealthScreen() {
                   }}
                 >
                   <Text style={styles.mealEmptyTitle}>+ {meal} 기록</Text>
-                  <Text style={styles.mealEmptySub}>{emptySub}</Text>
+                  <Text style={styles.mealEmptySub}>촬영/입력 (+5P)</Text>
                 </TouchableOpacity>
               );
             })}
@@ -1124,19 +1122,17 @@ const styles = StyleSheet.create({
   },
   mealRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
     gap: 10,
     marginBottom: 24,
   },
   mealCard: {
-    width: '48%',
+    flex: 1,
     minHeight: 88,
     backgroundColor: '#F8FAFC',
     borderRadius: 18,
     borderWidth: 1,
     borderColor: '#F1F5F9',
-    padding: 14,
+    padding: 12,
     justifyContent: 'center',
   },
   mealTitle: {
@@ -1157,13 +1153,13 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
   },
   mealEmptyCard: {
-    width: '48%',
+    flex: 1,
     minHeight: 88,
     backgroundColor: '#EEFBF7',
     borderRadius: 18,
     borderWidth: 1,
     borderColor: '#CBECE3',
-    padding: 14,
+    padding: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },

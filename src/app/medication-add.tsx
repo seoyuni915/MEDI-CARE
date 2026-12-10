@@ -35,15 +35,18 @@ import {
   requestOcr,
   requestQr,
   searchDrugs,
+  suggestDrugs,
 } from '@/features/medication/api';
 import {
+  DOSE_WINDOW_MINUTES,
   addDaysKey,
-  currentTimeHHMM,
   formatShortDate,
+  toMinutes,
   todayKey,
 } from '@/features/medication/schedule';
+import { TimePickerModal } from '@/features/medication/TimePickerModal';
 import { pickImageBase64 } from '@/features/insurance/components';
-import type { DrugInfo, RegMethod } from '@/features/medication/types';
+import type { DrugInfo, DrugSuggestion, RegMethod } from '@/features/medication/types';
 
 type Step = 'choose' | 'photo' | 'qr' | 'form';
 
@@ -198,6 +201,65 @@ export default function MedicationAdd() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchDone, setSearchDone] = useState(false);
+
+  // 약 이름 입력 실시간 자동완성 상태 ("타" -> "타"로 시작하는 약품 하단 표시)
+  const [activeSuggestKey, setActiveSuggestKey] = useState<number | null>(null);
+  const [suggestions, setSuggestions] = useState<DrugSuggestion[]>([]);
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suggestReqSeqRef = useRef(0);
+
+  // 시/분 스크롤 타임피커 모달 상태
+  const [timePickerTarget, setTimePickerTarget] = useState<{
+    entryKey: number;
+    timeIndex: number;
+    value: string;
+  } | null>(null);
+
+  const triggerSuggest = (entryKey: number, text: string) => {
+    const q = text.trim();
+    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+    if (q.length < 1) {
+      setActiveSuggestKey(null);
+      setSuggestions([]);
+      setSuggestLoading(false);
+      return;
+    }
+    setActiveSuggestKey(entryKey);
+    setSuggestLoading(true);
+    const reqSeq = ++suggestReqSeqRef.current;
+    suggestTimerRef.current = setTimeout(async () => {
+      try {
+        const items = await suggestDrugs(q);
+        if (suggestReqSeqRef.current !== reqSeq) return;
+        setSuggestions(items ?? []);
+      } catch {
+        if (suggestReqSeqRef.current !== reqSeq) return;
+        setSuggestions([]);
+      } finally {
+        if (suggestReqSeqRef.current === reqSeq) {
+          setSuggestLoading(false);
+        }
+      }
+    }, 240);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+    };
+  }, []);
+
+  const pickSuggestion = (entryKey: number, item: DrugSuggestion) => {
+    if (item.item_name) {
+      updateEntry(entryKey, { name: item.item_name.slice(0, 100) });
+      if (item.ingredients) {
+        setEntryIngredients((prev) => ({ ...prev, [entryKey]: item.ingredients! }));
+      }
+    }
+    setActiveSuggestKey(null);
+    setSuggestions([]);
+  };
 
   const openDrugSearch = (entry: Entry) => {
     setSearchTargetKey(entry.key);
@@ -474,22 +536,39 @@ export default function MedicationAdd() {
     const saved: number[] = [];
     let current: { key: number; savedIdx: number[] } | null = null;
     const today = todayKey();
-    const nowHHMM = currentTimeHHMM();
+    const nowObj = new Date();
+    const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
+    const isExpiredToday = (hhmm: string) =>
+      toMinutes(hhmm) + DOSE_WINDOW_MINUTES < nowMin;
+
     try {
       for (const e of entries) {
         current = { key: e.key, savedIdx: [] };
+        const totalDays = parseDays(e.days);
+        const hasValidSlotToday =
+          startDate !== today || e.times.some((t) => !isExpiredToday(t));
+
         for (const [i, time] of e.times.entries()) {
-          // 오늘 시작 약을 등록할 때 이미 지난 복용 시간(예: 오후 등록 시 오전 시간)은 내일부터 시작
-          const effectiveStartDate =
-            startDate === today && time < nowHHMM
-              ? addDaysKey(startDate, 1)
-              : startDate;
+          const expired = startDate === today && isExpiredToday(time);
+
+          // 1일 등록 시: 오늘 유효한 시간이 하나라도 있으면 이미 2시간 지난 오전 시간은 당일에서 제외
+          if (expired && totalDays === 1 && hasValidSlotToday) {
+            current.savedIdx.push(i);
+            continue;
+          }
+
+          // 2일 이상 등록 시: 이미 2시간 지난 시간은 오늘만 빼고 내일~(종료일 동일)로 등록
+          // 1일 등록인데 모든 시간이 이미 2시간 지났을 때만 내일 1일로 등록
+          const effectiveStartDate = expired ? addDaysKey(startDate, 1) : startDate;
+          const effectiveDuration =
+            expired && totalDays > 1 ? totalDays - 1 : totalDays;
+
           await createMedication({
             drug_name: e.name.trim(),
             dose_time: time,
             reg_method: e.method,
             start_date: effectiveStartDate,
-            duration_days: parseDays(e.days),
+            duration_days: effectiveDuration,
           });
           current.savedIdx.push(i);
         }
@@ -676,12 +755,75 @@ export default function MedicationAdd() {
                     </View>
                     <Input
                       value={entry.name}
-                      onChangeText={(t) => updateEntry(entry.key, { name: t })}
+                      onChangeText={(t) => {
+                        updateEntry(entry.key, { name: t });
+                        triggerSuggest(entry.key, t);
+                      }}
+                      onFocus={() => {
+                        if (entry.name.trim().length >= 1) {
+                          triggerSuggest(entry.key, entry.name);
+                        }
+                      }}
                       placeholder="예: 타이레놀, 메트포르민정 500mg"
                       maxLength={100}
                       invalid={!!nameErrorOf(entry)}
                       accessibilityLabel={`약 ${index + 1} 이름`}
                     />
+                    {activeSuggestKey === entry.key &&
+                    (suggestLoading || suggestions.length > 0) ? (
+                      <View style={styles.suggestBox}>
+                        {suggestLoading && suggestions.length === 0 ? (
+                          <View style={styles.suggestLoadingRow}>
+                            <ActivityIndicator size="small" color={colors.teal} />
+                            <Text style={styles.suggestLoadingText}>
+                              &apos;{entry.name.trim()}&apos;로 시작하는 의약품 찾는 중...
+                            </Text>
+                          </View>
+                        ) : (
+                          <ScrollView
+                            nestedScrollEnabled
+                            keyboardShouldPersistTaps="handled"
+                            style={styles.suggestScroll}
+                          >
+                            {suggestions.map((item, sIdx) => (
+                              <Pressable
+                                key={`${item.item_name ?? 's'}-${sIdx}`}
+                                onPress={() => pickSuggestion(entry.key, item)}
+                                style={({ pressed }) => [
+                                  styles.suggestRow,
+                                  sIdx > 0 && styles.suggestRowBorder,
+                                  pressed && { backgroundColor: '#F1F5F9' },
+                                ]}
+                                accessibilityRole="button"
+                              >
+                                {item.item_image ? (
+                                  <Image
+                                    source={{ uri: item.item_image }}
+                                    style={styles.suggestImg}
+                                    contentFit="contain"
+                                  />
+                                ) : (
+                                  <View style={styles.suggestImgFallback}>
+                                    <Text style={{ fontSize: 13 }}>💊</Text>
+                                  </View>
+                                )}
+                                <View style={{ flex: 1 }}>
+                                  <Text style={styles.suggestName} numberOfLines={1}>
+                                    {item.item_name}
+                                  </Text>
+                                  <Text style={styles.suggestMeta} numberOfLines={1}>
+                                    {[item.etc_otc, item.entp_name]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </Text>
+                                </View>
+                                <Text style={styles.suggestPick}>선택</Text>
+                              </Pressable>
+                            ))}
+                          </ScrollView>
+                        )}
+                      </View>
+                    ) : null}
                     {(() => {
                       const hits = matchAllergyTokens(
                         userAllergyTokens,
@@ -745,30 +887,44 @@ export default function MedicationAdd() {
                   </ErrorText>
 
                   <View style={{ marginTop: 12 }}>
-                    <FieldLabel>복용 시간</FieldLabel>
+                    <FieldLabel>복용 시간 (눌러서 시·분 선택)</FieldLabel>
                     <View style={styles.timesGrid}>
-                      {entry.times.map((time, ti) => (
-                        <Input
-                          key={ti}
-                          value={time}
-                          onChangeText={(t) => setTime(entry.key, ti, t)}
-                          placeholder={
-                            [
-                              '08:00',
-                              '12:30',
-                              '19:00',
-                              '22:00',
-                              '10:00',
-                              '15:00',
-                            ][ti] ?? '08:00'
-                          }
-                          keyboardType="number-pad"
-                          maxLength={5}
-                          invalid={touched && !isTime(time)}
-                          style={styles.timeInput}
-                          accessibilityLabel={`약 ${index + 1} ${ti + 1}번째 복용 시간`}
-                        />
-                      ))}
+                      {entry.times.map((time, ti) => {
+                        const invalid = touched && !isTime(time);
+                        const fallbackDefault =
+                          DEFAULT_TIMES[ti] ?? '08:00';
+                        return (
+                          <Pressable
+                            key={ti}
+                            onPress={() =>
+                              setTimePickerTarget({
+                                entryKey: entry.key,
+                                timeIndex: ti,
+                                value: isTime(time) ? time : fallbackDefault,
+                              })
+                            }
+                            accessibilityRole="button"
+                            accessibilityLabel={`약 ${index + 1} ${ti + 1}번째 복용 시간 선택`}
+                            style={({ pressed }) => [
+                              styles.timePickerBtn,
+                              isTime(time) && styles.timePickerBtnFilled,
+                              invalid && styles.timePickerBtnInvalid,
+                              pressed && { opacity: 0.82 },
+                            ]}
+                          >
+                            <Text style={styles.timePickerIcon}>🕐</Text>
+                            <Text
+                              style={[
+                                styles.timePickerText,
+                                !isTime(time) && styles.timePickerPlaceholder,
+                              ]}
+                            >
+                              {isTime(time) ? time : `${ti + 1}회차 선택`}
+                            </Text>
+                            <Text style={styles.timePickerChev}>▾</Text>
+                          </Pressable>
+                        );
+                      })}
                     </View>
                     <ErrorText>{timeErrorOf(entry)}</ErrorText>
                   </View>
@@ -785,17 +941,32 @@ export default function MedicationAdd() {
                   ) : null}
                   {(() => {
                     const today = todayKey();
-                    const nowHHMM = currentTimeHHMM();
                     if (startDate !== today) return null;
-                    const passedTimes = entry.times.filter(
-                      (t) => isTime(t) && t < nowHHMM,
+                    const nowObj = new Date();
+                    const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
+                    const expiredTimes = entry.times.filter(
+                      (t) =>
+                        isTime(t) && toMinutes(t) + DOSE_WINDOW_MINUTES < nowMin,
                     );
-                    if (passedTimes.length === 0) return null;
+                    if (expiredTimes.length === 0) return null;
+                    const validTimes = entry.times.filter(
+                      (t) =>
+                        isTime(t) && toMinutes(t) + DOSE_WINDOW_MINUTES >= nowMin,
+                    );
+                    const totalDays = parseDays(entry.days);
+                    if (totalDays === 1 && validTimes.length > 0) {
+                      return (
+                        <Text style={styles.passedHint}>
+                          ℹ 복용 가능 시간(2시간)이 지난 {expiredTimes.join(', ')}은
+                          제외하고 오늘 남은 시간({validTimes.join(', ')})만 등록돼요.
+                        </Text>
+                      );
+                    }
                     return (
                       <Text style={styles.passedHint}>
-                        ℹ 이미 지난 시간({passedTimes.join(', ')})은 오늘 일정에
-                        생성되지 않고 내일({formatShortDate(addDaysKey(today, 1))}
-                        )부터 시작돼요.
+                        ℹ 복용 가능 시간(2시간)이 지난 {expiredTimes.join(', ')}은
+                        오늘에서 빼고 내일({formatShortDate(addDaysKey(today, 1))}
+                        )부터 등록돼요.
                       </Text>
                     );
                   })()}
@@ -842,6 +1013,24 @@ export default function MedicationAdd() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* 복용 시간 시/분 스크롤 피커 모달 */}
+      <TimePickerModal
+        visible={timePickerTarget !== null}
+        value={timePickerTarget?.value}
+        title={
+          timePickerTarget
+            ? `${timePickerTarget.timeIndex + 1}회차 복용 시간`
+            : '복용 시간 선택'
+        }
+        onClose={() => setTimePickerTarget(null)}
+        onConfirm={(hhmm) => {
+          if (timePickerTarget) {
+            setTime(timePickerTarget.entryKey, timePickerTarget.timeIndex, hhmm);
+          }
+          setTimePickerTarget(null);
+        }}
+      />
 
       {/* 식약처 e약은요 약품 검색 모달 */}
       <Modal
@@ -1294,5 +1483,81 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     fontWeight: '600',
     color: '#0F766E',
+  },
+  timePickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minWidth: 136,
+    height: 48,
+    paddingHorizontal: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    gap: 6,
+  },
+  timePickerBtnFilled: {
+    borderColor: '#1E9886',
+    backgroundColor: '#EEFBF7',
+  },
+  timePickerBtnInvalid: {
+    borderWidth: 1.5,
+    borderColor: colors.error,
+  },
+  timePickerIcon: { fontSize: 14 },
+  timePickerText: { fontSize: 16, fontWeight: '800', color: '#0F172A', flex: 1 },
+  timePickerPlaceholder: { fontSize: 14, fontWeight: '600', color: colors.muted },
+  timePickerChev: { fontSize: 13, color: '#64748B' },
+  suggestBox: {
+    marginTop: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  suggestScroll: { maxHeight: 220 },
+  suggestLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  suggestLoadingText: { fontSize: 12, color: '#64748B', fontWeight: '600' },
+  suggestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  suggestRowBorder: { borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  suggestImg: { width: 32, height: 32, borderRadius: 6, backgroundColor: '#F8FAFC' },
+  suggestImgFallback: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
+    backgroundColor: '#E6F7F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestName: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  suggestMeta: { marginTop: 1, fontSize: 11, color: '#64748B' },
+  suggestPick: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.tealDark,
+    backgroundColor: '#E6F7F2',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    overflow: 'hidden',
   },
 });

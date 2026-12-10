@@ -5,6 +5,7 @@ import type {
   BatchDoseLogResult,
   DoseLog,
   DrugInfo,
+  DrugSuggestion,
   MedicationItem,
   OcrResult,
   RegMethod,
@@ -28,6 +29,12 @@ export const fetchDrugInfo = (medicationId: number) =>
 export const searchDrugs = (query: string) =>
   request<DrugInfo[]>(
     `/api/medications/search?q=${encodeURIComponent(query.trim())}`,
+    { auth: true },
+  );
+
+export const suggestDrugs = (query: string) =>
+  request<DrugSuggestion[]>(
+    `/api/medications/suggest?q=${encodeURIComponent(query.trim())}`,
     { auth: true },
   );
 

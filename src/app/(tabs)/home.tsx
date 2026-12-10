@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -7,6 +7,8 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Image } from 'expo-image';
@@ -27,14 +29,35 @@ export interface HomeTodaySummary {
   date: string;
   meds_total: number;
   meds_taken: number;
+  meds_missed?: number;
   diets_count: number;
   total_kcal: number;
   target_kcal: number;
+  latest_blood_sugar?: number | null;
+  latest_blood_pressure?: string | null;
   next_med: {
     medication_id: number;
     drug_name: string;
     dose_time: string;
   } | null;
+}
+
+export interface HomeClaimsSummary {
+  month_count: number;
+  month_amount: number;
+  supplement_count: number;
+  latest_facility: string | null;
+  latest_status: string | null;
+}
+
+export interface HomeInsuranceSummary {
+  insurance_count: number;
+  current_premium: number;
+  has_diagnosis: boolean;
+  saving_amount: number;
+  gap_count: number;
+  over_count: number;
+  primary_gap: string | null;
 }
 
 export interface HomeData {
@@ -43,11 +66,24 @@ export interface HomeData {
   medications: Medication[];
   latestDiagnosis: AiDiagnosis | null;
   todaySummary?: HomeTodaySummary;
+  claimsSummary?: HomeClaimsSummary;
+  insuranceSummary?: HomeInsuranceSummary;
 }
+
+const SLIDE_LABELS = ['복약', '건강·식단', '실비 청구', '보험 진단'] as const;
+const CLAIM_STATUS_LABEL: Record<string, string> = {
+  REQ: '접수 완료',
+  REV: '심사 중',
+  SUP: '서류 보완 필요',
+  COM: '지급 완료',
+};
 
 export default function Home() {
   const [data, setData] = useState<HomeData | null>(null);
   const [error, setError] = useState('');
+  const [slideWidth, setSlideWidth] = useState(0);
+  const [slideIdx, setSlideIdx] = useState(0);
+  const carouselRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -76,46 +112,135 @@ export default function Home() {
   const summary = data?.todaySummary;
   const medsTotal = summary?.meds_total ?? 0;
   const medsTaken = summary?.meds_taken ?? 0;
+  const medsMissed = summary?.meds_missed ?? 0;
   const dietsCount = summary?.diets_count ?? 0;
   const totalKcal = summary?.total_kcal ?? 0;
   const targetKcal = summary?.target_kcal ?? 1800;
   const nextMed = summary?.next_med ?? null;
+  const claims = data?.claimsSummary;
+  const ins = data?.insuranceSummary;
 
-  const hasAnyRecord = medsTotal > 0 || dietsCount > 0;
-  // 오늘의 건강·복약 진행률 계산 (복약 일정 + 식단 기록 기준)
-  const totalTasks = hasAnyRecord ? medsTotal + (dietsCount > 0 ? 1 : 0) : 0;
-  const doneTasks = hasAnyRecord ? medsTaken + (dietsCount > 0 ? 1 : 0) : 0;
-  const progressPct =
-    totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : 0;
-
-  const summaryBadgeLabel = !data
-    ? '불러오는 중'
-    : !hasAnyRecord
-      ? '기록 전'
-      : `${doneTasks} / ${totalTasks} 완료`;
-
-  const summaryHeadline = !data
-    ? '오늘의 건강 · 복약 내역을 불러오고 있어요'
-    : !hasAnyRecord
-      ? '아직 오늘 기록된 건강 · 복약 내역이 없어요'
-      : medsTotal > 0 && medsTaken >= medsTotal && dietsCount > 0
-        ? '오늘 예정된 복약과 식단 기록을 모두 마쳤어요!'
-        : medsTotal > 0
-          ? `오늘 복약 ${medsTaken}/${medsTotal}회 · 식단 ${dietsCount}끼 기록`
-          : `오늘 식단 ${dietsCount}끼 기록 (${totalKcal.toLocaleString()} kcal)`;
-
-  const summarySubText = !data
-    ? '잠시만 기다려 주세요'
-    : !hasAnyRecord
-      ? '아래 메뉴에서 식단이나 복약 일정을 등록해 시작해 보세요'
-      : nextMed
-        ? `다음 복약 ${nextMed.dose_time} · ${nextMed.drug_name}`
-        : medsTotal > 0
-          ? `오늘 복약 완료 · 섭취 ${totalKcal.toLocaleString()} / ${targetKcal.toLocaleString()} kcal`
-          : `섭취 ${totalKcal.toLocaleString()} / 권장 ${targetKcal.toLocaleString()} kcal`;
+  const medProgressPct =
+    medsTotal > 0 ? Math.min(100, Math.round((medsTaken / medsTotal) * 100)) : 0;
+  const kcalProgressPct =
+    targetKcal > 0 && dietsCount > 0
+      ? Math.min(100, Math.round((totalKcal / targetKcal) * 100))
+      : 0;
 
   const allMedsDone = medsTotal > 0 && medsTaken >= medsTotal;
   const dietDone = dietsCount > 0;
+
+  const goSlide = (idx: number) => {
+    setSlideIdx(idx);
+    if (slideWidth > 0) {
+      carouselRef.current?.scrollTo({ x: idx * slideWidth, animated: true });
+    }
+  };
+
+  const handleCarouselScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (slideWidth <= 0) return;
+    const next = Math.round(e.nativeEvent.contentOffset.x / slideWidth);
+    const clamped = Math.max(0, Math.min(SLIDE_LABELS.length - 1, next));
+    if (clamped !== slideIdx) setSlideIdx(clamped);
+  };
+
+  // 슬라이드 1: 복약 요약 문구
+  const medBadge = !data
+    ? '불러오는 중'
+    : medsTotal === 0
+      ? '등록 전'
+      : `${medsTaken} / ${medsTotal} 완료`;
+  const medHeadline = !data
+    ? '오늘의 복약 일정을 불러오고 있어요'
+    : medsTotal === 0
+      ? '오늘 예정된 복약 일정이 없어요'
+      : allMedsDone
+        ? '오늘 예정된 약을 모두 복용했어요!'
+        : `오늘 복약 ${medsTaken}/${medsTotal}회 완료`;
+  const medSub = !data
+    ? '잠시만 기다려 주세요'
+    : nextMed
+      ? `다음 복약 ${nextMed.dose_time} · ${nextMed.drug_name}`
+      : medsMissed > 0
+        ? `미복용 ${medsMissed}건 · 복약 캘린더에서 확인해 보세요`
+        : medsTotal > 0
+          ? '오늘의 복약을 모두 마쳤어요 · 캘린더 보기 ›'
+          : '복약 탭에서 드시는 약을 등록해 알림을 받아보세요 ›';
+
+  // 슬라이드 2: 건강·식단 요약 문구
+  const healthBadge = !data
+    ? '불러오는 중'
+    : dietsCount === 0
+      ? '기록 전'
+      : `식단 ${dietsCount}끼`;
+  const healthHeadline = !data
+    ? '오늘의 건강 기록을 불러오고 있어요'
+    : dietsCount === 0
+      ? '아직 오늘 식단 기록이 없어요'
+      : `${totalKcal.toLocaleString()} / ${targetKcal.toLocaleString()} kcal`;
+  const healthExtras = [
+    summary?.latest_blood_sugar ? `혈당 ${Math.round(summary.latest_blood_sugar)}mg/dL` : null,
+    summary?.latest_blood_pressure ? `혈압 ${summary.latest_blood_pressure}` : null,
+    data?.latestReport?.health_score
+      ? `인바디 ${Math.round(Number(data.latestReport.health_score))}점`
+      : null,
+  ].filter(Boolean);
+  const healthSub = !data
+    ? '잠시만 기다려 주세요'
+    : healthExtras.length > 0
+      ? `${healthExtras.join(' · ')} · 건강관리 보기 ›`
+      : dietsCount > 0
+        ? `${Math.max(0, targetKcal - totalKcal).toLocaleString()} kcal 여유 · 혈당·혈압도 기록해 보세요 ›`
+        : '오늘 먹은 식단과 혈당·혈압을 간편하게 기록해 보세요 ›';
+
+  // 슬라이드 3: 실비 청구 현황 문구
+  const claimCount = claims?.month_count ?? 0;
+  const claimAmount = claims?.month_amount ?? 0;
+  const claimSup = claims?.supplement_count ?? 0;
+  const claimBadge = !data
+    ? '불러오는 중'
+    : claimSup > 0
+      ? `보완 요청 ${claimSup}건`
+      : claimCount > 0
+        ? `이번 달 ${claimCount}건`
+        : '청구 전';
+  const claimHeadline = !data
+    ? '실비 청구 내역을 불러오고 있어요'
+    : claimCount > 0
+      ? `이번 달 ${claimAmount.toLocaleString()}원 청구`
+      : '이번 달 실비 청구 내역이 없어요';
+  const claimSub = !data
+    ? '잠시만 기다려 주세요'
+    : claimSup > 0
+      ? `서류 보완이 필요한 청구가 ${claimSup}건 있어요 · 바로 보완하기 ›`
+      : claims?.latest_facility
+        ? `최근: ${claims.latest_facility} (${CLAIM_STATUS_LABEL[claims.latest_status ?? ''] || '접수'}) ›`
+        : '병원·약국 영수증을 촬영해 간편하게 청구해 보세요 ›';
+
+  // 슬라이드 4: AI 보험 진단 요약 문구
+  const insCount = ins?.insurance_count ?? 0;
+  const insSaving = ins?.saving_amount ?? 0;
+  const insBadge = !data
+    ? '불러오는 중'
+    : insCount > 0
+      ? `보유 보험 ${insCount}건`
+      : '미등록';
+  const insHeadline = !data
+    ? 'AI 보험 진단 정보를 불러오고 있어요'
+    : ins?.has_diagnosis
+      ? insSaving > 0
+        ? `매월 ${insSaving.toLocaleString()}원 절감 가능`
+        : '현재 보험료는 적정 수준이에요'
+      : insCount > 0
+        ? `월 ${(ins?.current_premium ?? 0).toLocaleString()}원 · 진단 대기 중`
+        : '내 보험을 등록하고 AI 진단을 받아보세요';
+  const insSub = !data
+    ? '잠시만 기다려 주세요'
+    : ins?.has_diagnosis
+      ? ins.primary_gap
+        ? `보장 공백: ${ins.primary_gap} · 맞춤 상품 비교 ›`
+        : `과잉 ${ins.over_count}건 · 공백 ${ins.gap_count}건 분석 완료 ›`
+      : '복약·검진 이력으로 중복 보장과 보장 공백을 점검해 드려요 ›';
 
   return (
     <Screen background="#FFFFFF">
@@ -169,25 +294,184 @@ export default function Home() {
           </View>
         ) : null}
 
-        {/* 오늘의 건강·복약 요약 카드 */}
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryTopRow}>
-            <Text style={styles.summaryLabel}>오늘의 건강·복약 요약</Text>
-            <View style={styles.summaryBadge}>
-              <Text style={styles.summaryBadgeText}>{summaryBadgeLabel}</Text>
-            </View>
+        {/* 상단 4장 슬라이드 요약 캐러셀 (복약 · 건강/식단 · 실비 · 보험) */}
+        <View
+          style={styles.carouselWrap}
+          onLayout={(e) => {
+            const w = Math.floor(e.nativeEvent.layout.width);
+            if (w > 0 && w !== slideWidth) setSlideWidth(w);
+          }}
+        >
+          <ScrollView
+            ref={carouselRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={handleCarouselScroll}
+            onMomentumScrollEnd={handleCarouselScroll}
+          >
+            {/* 1. 오늘의 복약 요약 */}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => router.push('/medication')}
+              style={[
+                styles.summaryCard,
+                styles.slideCard,
+                slideWidth > 0 && { width: slideWidth },
+              ]}
+            >
+              <View style={styles.summaryTopRow}>
+                <Text style={styles.summaryLabel}>💊 오늘의 복약 요약</Text>
+                <View style={styles.summaryBadge}>
+                  <Text style={styles.summaryBadgeText}>{medBadge}</Text>
+                </View>
+              </View>
+              <Text style={styles.summaryTitle} numberOfLines={1}>
+                {medHeadline}
+              </Text>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[styles.progressFill, { width: `${medProgressPct}%` }]}
+                />
+              </View>
+              <Text style={styles.summaryNextAlert} numberOfLines={1}>
+                {medSub}
+              </Text>
+            </TouchableOpacity>
+
+            {/* 2. 오늘의 건강·식단 요약 */}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => router.push('/health')}
+              style={[
+                styles.summaryCard,
+                styles.slideCard,
+                styles.slideHealth,
+                slideWidth > 0 && { width: slideWidth },
+              ]}
+            >
+              <View style={styles.summaryTopRow}>
+                <Text style={styles.summaryLabel}>❤️ 오늘의 건강 · 식단 요약</Text>
+                <View style={[styles.summaryBadge, styles.badgeHealth]}>
+                  <Text style={[styles.summaryBadgeText, { color: '#047857' }]}>
+                    {healthBadge}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.summaryTitle} numberOfLines={1}>
+                {healthHeadline}
+              </Text>
+              <View style={[styles.progressTrack, { backgroundColor: '#D1FAE5' }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${kcalProgressPct}%`, backgroundColor: '#059669' },
+                  ]}
+                />
+              </View>
+              <Text style={styles.summaryNextAlert} numberOfLines={1}>
+                {healthSub}
+              </Text>
+            </TouchableOpacity>
+
+            {/* 3. 실비 청구 현황 */}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() =>
+                router.push(claimCount > 0 ? '/claim?tab=history' : '/claim')
+              }
+              style={[
+                styles.summaryCard,
+                styles.slideCard,
+                styles.slideClaim,
+                slideWidth > 0 && { width: slideWidth },
+              ]}
+            >
+              <View style={styles.summaryTopRow}>
+                <Text style={styles.summaryLabel}>🧾 실비 청구 현황</Text>
+                <View
+                  style={[
+                    styles.summaryBadge,
+                    claimSup > 0 ? styles.badgeDanger : styles.badgeBlue,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.summaryBadgeText,
+                      { color: claimSup > 0 ? '#B91C1C' : '#1D4ED8' },
+                    ]}
+                  >
+                    {claimBadge}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.summaryTitle} numberOfLines={1}>
+                {claimHeadline}
+              </Text>
+              <Text style={styles.slideSpacerText} numberOfLines={2}>
+                {claimSub}
+              </Text>
+            </TouchableOpacity>
+
+            {/* 4. AI 보험 진단 요약 */}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => router.push('/insurance')}
+              style={[
+                styles.summaryCard,
+                styles.slideCard,
+                styles.slideInsurance,
+                slideWidth > 0 && { width: slideWidth },
+              ]}
+            >
+              <View style={styles.summaryTopRow}>
+                <Text style={[styles.summaryLabel, { color: '#CBD5E1' }]}>
+                  🛡️ AI 보험 진단 요약
+                </Text>
+                <View style={styles.badgeNavy}>
+                  <Text style={styles.badgeNavyText}>{insBadge}</Text>
+                </View>
+              </View>
+              <Text
+                style={[styles.summaryTitle, { color: '#FFFFFF' }]}
+                numberOfLines={1}
+              >
+                {insHeadline}
+              </Text>
+              <Text style={styles.slideNavySub} numberOfLines={2}>
+                {insSub}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+
+          {/* 슬라이드 탭 인디케이터 (스와이프 + 클릭 전환 모두 지원) */}
+          <View style={styles.slideNavRow}>
+            {SLIDE_LABELS.map((label, idx) => {
+              const active = idx === slideIdx;
+              return (
+                <Pressable
+                  key={label}
+                  onPress={() => goSlide(idx)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[styles.slidePill, active && styles.slidePillActive]}
+                >
+                  <View
+                    style={[styles.slideDot, active && styles.slideDotActive]}
+                  />
+                  <Text
+                    style={[
+                      styles.slidePillText,
+                      active && styles.slidePillTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-
-          <Text style={styles.summaryTitle}>{summaryHeadline}</Text>
-
-          {/* 진행률 바 */}
-          <View style={styles.progressTrack}>
-            <View
-              style={[styles.progressFill, { width: `${progressPct}%` }]}
-            />
-          </View>
-
-          <Text style={styles.summaryNextAlert}>{summarySubText}</Text>
         </View>
 
         {/* 핵심 메뉴 바로가기 (2x2 그리드) */}
@@ -443,11 +727,94 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.error,
   },
+  carouselWrap: {
+    marginBottom: 24,
+  },
   summaryCard: {
     backgroundColor: '#E6F7F2',
     borderRadius: 22,
     padding: 20,
-    marginBottom: 26,
+  },
+  slideCard: {
+    minHeight: 138,
+    justifyContent: 'space-between',
+  },
+  slideHealth: {
+    backgroundColor: '#ECFDF5',
+  },
+  slideClaim: {
+    backgroundColor: '#EFF6FF',
+  },
+  slideInsurance: {
+    backgroundColor: '#1E293B',
+  },
+  badgeHealth: {
+    backgroundColor: '#D1FAE5',
+  },
+  badgeBlue: {
+    backgroundColor: '#DBEAFE',
+  },
+  badgeDanger: {
+    backgroundColor: '#FEE2E2',
+  },
+  badgeNavy: {
+    backgroundColor: '#334155',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+  },
+  badgeNavyText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#5EEAD4',
+  },
+  slideSpacerText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#475569',
+    lineHeight: 19,
+  },
+  slideNavySub: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#94A3B8',
+    lineHeight: 19,
+  },
+  slideNavRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  slidePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+  },
+  slidePillActive: {
+    backgroundColor: '#E6F7F2',
+  },
+  slideDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#CBD5E1',
+  },
+  slideDotActive: {
+    backgroundColor: '#14806C',
+  },
+  slidePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  slidePillTextActive: {
+    color: '#0F766E',
   },
   summaryTopRow: {
     flexDirection: 'row',

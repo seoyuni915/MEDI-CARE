@@ -621,6 +621,9 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
     const pendingMeds = activeTodayMeds.filter(
       (m) => !takenIdSet.has(Number(m.medication_id)),
     );
+    const medsMissedCount = pendingMeds.filter(
+      (m) => nowMin > toMin(m.dose_time) + 120,
+    ).length;
     // 현재 복용 가능(예정 시각 ~ 2시간 이내) 약 우선, 없으면 이후 예정 약 선택 (2시간 경과 미복용 제외)
     const activeNowMed = pendingMeds.find((m) => {
       const dm = toMin(m.dose_time);
@@ -635,18 +638,92 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
     );
     const widgetConfig = parseWidgetConfig(users[0]?.widget_config);
 
+    // 4장 슬라이드 요약용: 당일 혈당·혈압, 이번 달 실비 청구, 보유 보험 요약
+    const monthPrefix = today.slice(0, 7);
+    const [yNum, mNum] = monthPrefix.split("-").map(Number);
+    const nextMonthStart =
+      mNum === 12
+        ? `${yNum + 1}-01-01 00:00:00`
+        : `${yNum}-${String(mNum + 1).padStart(2, "0")}-01 00:00:00`;
+
+    const [
+      [todayMetricsRows],
+      [[claimMonthRow]],
+      [[claimSupRow]],
+      [recentClaimRows],
+      [[insAggRow]],
+    ] = await Promise.all([
+      pool.query(
+        `SELECT metric_type, value_primary, value_secondary, status_label
+           FROM health_metric_logs
+          WHERE user_id = ? AND recorded_date = ?
+            AND metric_type IN ('BLOOD_SUGAR', 'BLOOD_PRESSURE')
+          ORDER BY recorded_at DESC, metric_id DESC`,
+        [userId, today],
+      ),
+      pool.query(
+        `SELECT COUNT(*) AS month_count, COALESCE(SUM(claim_amount), 0) AS month_amount
+           FROM insurance_claims
+          WHERE user_id = ? AND claimed_at >= ? AND claimed_at < ?
+            AND claim_status IN ('REQ', 'REV', 'SUP', 'COM')`,
+        [userId, `${monthPrefix}-01 00:00:00`, nextMonthStart],
+      ),
+      pool.query(
+        `SELECT COUNT(*) AS supplement_count
+           FROM insurance_claims
+          WHERE user_id = ? AND claim_status = 'SUP'`,
+        [userId],
+      ),
+      pool.query(
+        `SELECT facility_name, claim_amount, claim_status
+           FROM insurance_claims
+          WHERE user_id = ?
+          ORDER BY claimed_at DESC, claim_id DESC LIMIT 1`,
+        [userId],
+      ),
+      pool.query(
+        `SELECT COUNT(*) AS insurance_count, COALESCE(SUM(monthly_premium), 0) AS current_premium
+           FROM user_insurances
+          WHERE user_id = ? AND is_active = TRUE`,
+        [userId],
+      ),
+    ]);
+
+    const latestSugar = todayMetricsRows.find((r) => r.metric_type === "BLOOD_SUGAR") || null;
+    const latestBp = todayMetricsRows.find((r) => r.metric_type === "BLOOD_PRESSURE") || null;
+
+    const latestDiag = diagnoses[0] || null;
+    const safeJsonArr = (raw) => {
+      if (!raw) return [];
+      if (Array.isArray(raw)) return raw;
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+    const gapItems = safeJsonArr(latestDiag?.coverage_gap_items);
+    const overItems = safeJsonArr(latestDiag?.over_coverage_items);
+
     return ok(res, {
       user: users[0],
       latestReport: reports[0] || null,
       medications,
-      latestDiagnosis: diagnoses[0] || null,
+      latestDiagnosis: latestDiag,
       todaySummary: {
         date: today,
         meds_total: activeTodayMeds.length,
         meds_taken: medsTakenCount,
+        meds_missed: medsMissedCount,
         diets_count: todayDiets.length,
         total_kcal: totalKcal,
         target_kcal: widgetConfig.target_kcal,
+        latest_blood_sugar: latestSugar ? Number(latestSugar.value_primary) : null,
+        latest_blood_pressure:
+          latestBp && latestBp.value_primary && latestBp.value_secondary
+            ? `${Math.round(Number(latestBp.value_primary))}/${Math.round(Number(latestBp.value_secondary))}`
+            : null,
         next_med: nextMed
           ? {
               medication_id: nextMed.medication_id,
@@ -654,6 +731,22 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
               dose_time: String(nextMed.dose_time || "").slice(0, 5),
             }
           : null,
+      },
+      claimsSummary: {
+        month_count: Number(claimMonthRow?.month_count) || 0,
+        month_amount: Number(claimMonthRow?.month_amount) || 0,
+        supplement_count: Number(claimSupRow?.supplement_count) || 0,
+        latest_facility: recentClaimRows[0]?.facility_name || null,
+        latest_status: recentClaimRows[0]?.claim_status || null,
+      },
+      insuranceSummary: {
+        insurance_count: Number(insAggRow?.insurance_count) || 0,
+        current_premium: Number(insAggRow?.current_premium) || 0,
+        has_diagnosis: Boolean(latestDiag),
+        saving_amount: Number(latestDiag?.saving_amount) || 0,
+        gap_count: gapItems.length,
+        over_count: overItems.length,
+        primary_gap: gapItems[0]?.title || null,
       },
     });
   } catch (err) {
@@ -1333,9 +1426,9 @@ app.post("/api/health/diets", requireAuth, async (req, res, next) => {
   const nutritionInfo = trimOrNull(b.nutrition_info);
   const dateStr = kstToday();
 
-  const VALID_MEALS = ["아침", "점심", "저녁", "간식"];
+  const VALID_MEALS = ["아침", "점심", "저녁"];
   if (!mealType || !VALID_MEALS.includes(mealType)) {
-    return fail(res, 400, "식사 구분(아침·점심·저녁·간식)을 선택해 주세요.");
+    return fail(res, 400, "식사 구분(아침·점심·저녁)을 선택해 주세요.");
   }
   if (!menuSummary || menuSummary.length > 120) {
     return fail(res, 400, "메뉴명을 1~120자로 입력해 주세요.");
@@ -1354,17 +1447,14 @@ app.post("/api/health/diets", requireAuth, async (req, res, next) => {
       [userId, mealType, menuSummary, Math.round(intakeKcal), nutritionInfo],
     );
 
-    let earnedPoints = 0;
-    if (mealType !== "간식") {
-      earnedPoints += await awardDailyReward(
-        conn,
-        userId,
-        "DIET",
-        `${mealType} 식단 기록`,
-        5,
-        dateStr,
-      );
-    }
+    let earnedPoints = await awardDailyReward(
+      conn,
+      userId,
+      "DIET",
+      `${mealType} 식단 기록`,
+      5,
+      dateStr,
+    );
 
     // 권장 칼로리 달성 보너스(+50P): 목표의 80% ~ 115%
     const [uRows] = await conn.query(

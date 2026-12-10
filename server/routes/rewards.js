@@ -169,13 +169,15 @@ module.exports = function createRewardsRouter({ pool, requireAuth }) {
         [userId],
       );
 
+      const todayKst = kstDatePlusDays(0);
       const [[totals]] = await pool.query(
         `SELECT
             COALESCE(SUM(CASE WHEN point_delta > 0 THEN point_delta ELSE 0 END), 0) AS total_earned,
-            COALESCE(SUM(CASE WHEN point_delta < 0 THEN -point_delta ELSE 0 END), 0) AS total_spent
+            COALESCE(SUM(CASE WHEN point_delta < 0 THEN -point_delta ELSE 0 END), 0) AS total_spent,
+            COALESCE(SUM(CASE WHEN point_delta > 0 AND DATE(processed_at) = ? THEN point_delta ELSE 0 END), 0) AS today_earned
            FROM reward_logs
           WHERE user_id = ?`,
-        [userId],
+        [todayKst, userId],
       );
 
       const [coupons] = await pool.query(
@@ -193,6 +195,7 @@ module.exports = function createRewardsRouter({ pool, requireAuth }) {
 
       return ok(res, {
         points: Number(userRow.points) || 0,
+        today_earned: Number(totals?.today_earned) || 0,
         total_earned: Number(totals?.total_earned) || 0,
         total_spent: Number(totals?.total_spent) || 0,
         logs: logs.map((row) => ({

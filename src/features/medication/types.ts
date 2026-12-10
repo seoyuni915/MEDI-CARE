@@ -56,6 +56,15 @@ export interface AllergyCheckResult {
   warnings: AllergyWarningItem[];
 }
 
+export interface DrugSuggestion {
+  item_name: string | null;
+  entp_name?: string | null;
+  item_image?: string | null;
+  etc_otc?: string | null;
+  ingredients?: string | null;
+  source?: string | null;
+}
+
 export interface OcrDrugItem {
   drug_name: string;
   days?: number | null;

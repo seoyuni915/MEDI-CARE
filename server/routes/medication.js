@@ -663,11 +663,142 @@ async function searchDrugInfoList(query) {
       }
     }
 
+    // 입력어로 시작하는 약품을 최우선으로 정렬
+    const qLower = trimmed.toLowerCase();
+    merged.sort((a, b) => {
+      const aStarts = String(a.item_name || '').toLowerCase().startsWith(qLower) ? 0 : 1;
+      const bStarts = String(b.item_name || '').toLowerCase().startsWith(qLower) ? 0 : 1;
+      return aStarts - bStarts;
+    });
+
     return { configured: true, items: merged.slice(0, 10) };
   } catch (err) {
     console.warn('[MFDS] search error:', err.code || err.message);
     return { configured: true, items: merged };
   }
+}
+
+// 대표 상비·만성질환 의약품명 부스트 (한 글자 입력 시에도 식약처 공식 API에서 인기 품목이 상단에 노출되도록 병렬 보조 조회)
+const POPULAR_DRUG_PREFIXES = [
+  '타이레놀', '노바스크', '메트포르민', '리피토', '아모디핀', '게보린', '아스피린',
+  '부루펜', '탁센', '이지엔', '판콜', '판피린', '오구멘틴', '자누메트', '아모잘탄',
+  '크레스토', '글루코파지', '트윈스타', '플라빅스', '콩코르', '가스모틴', '넥시움',
+  '알마겔', '훼스탈', '베아제', '지르텍', '클라리틴', '후시딘', '마데카솔', '카나브',
+  '다이아벡스', '엑스포지', '로수젯', '아토젯', '리바로', '케이캡', '모티리톤',
+];
+
+// 식약처 초경량 실시간 자동완성 ("타" -> "타"로 시작하는 의약품 우선 반환)
+async function suggestDrugNames(query) {
+  const key = normalizeMfdsKey(process.env.MFDS_SERVICE_KEY);
+  const prmsnKey = normalizeMfdsKey(process.env.MFDS_PRMSN_KEY || process.env.MFDS_SERVICE_KEY);
+  if (!key && !prmsnKey) return { configured: false, items: [] };
+  const trimmed = String(query ?? '').trim();
+  if (!trimmed) return { configured: true, items: [] };
+
+  const qLower = trimmed.toLowerCase();
+  const easyRows = trimmed.length <= 2 ? '100' : '30';
+  const prmsnRows = trimmed.length <= 2 ? '100' : '40';
+
+  // 입력어로 시작하는 대표 의약품(최대 2개)을 식약처 공식 API에서 병렬로 함께 조회
+  const boostTerms =
+    trimmed.length <= 3
+      ? POPULAR_DRUG_PREFIXES.filter(
+          (p) => p.toLowerCase().startsWith(qLower) && p.toLowerCase() !== qLower,
+        ).slice(0, 2)
+      : [];
+
+  const [easyList, prmsnList, ...boostLists] = await Promise.all([
+    key
+      ? queryMfdsEndpoint(
+          MFDS_EASY_URL,
+          { serviceKey: key, itemName: trimmed, type: 'json', pageNo: '1', numOfRows: easyRows },
+          '자동완성-e약은요',
+        ).catch(() => [])
+      : Promise.resolve([]),
+    prmsnKey
+      ? queryMfdsEndpoint(
+          MFDS_PRMSN_LIST_URL,
+          { serviceKey: prmsnKey, item_name: trimmed, type: 'json', pageNo: '1', numOfRows: prmsnRows },
+          '자동완성-허가목록',
+        ).catch(() => [])
+      : Promise.resolve([]),
+    ...boostTerms.map(async (bt) => {
+      const [eRes, pRes] = await Promise.all([
+        key
+          ? queryMfdsEndpoint(
+              MFDS_EASY_URL,
+              { serviceKey: key, itemName: bt, type: 'json', pageNo: '1', numOfRows: '3' },
+              '자동완성-부스트e약',
+            ).catch(() => [])
+          : Promise.resolve([]),
+        prmsnKey
+          ? queryMfdsEndpoint(
+              MFDS_PRMSN_LIST_URL,
+              { serviceKey: prmsnKey, item_name: bt, type: 'json', pageNo: '1', numOfRows: '3' },
+              '자동완성-부스트허가',
+            ).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      return { eRes, pRes };
+    }),
+  ]);
+
+  const seen = new Set();
+  const startsWithList = [];
+  const containsList = [];
+
+  const addCandidate = (item) => {
+    const name = String(item.item_name || '').trim();
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    if (name.toLowerCase().startsWith(qLower)) {
+      startsWithList.push(item);
+    } else if (name.toLowerCase().includes(qLower)) {
+      containsList.push(item);
+    }
+  };
+
+  const pushEasy = (list) => {
+    for (const it of list) {
+      const name = cleanDrugText(it.itemName);
+      const paren = name ? /\(([^)]+)\)/.exec(name) : null;
+      addCandidate({
+        item_name: name,
+        entp_name: cleanDrugText(it.entpName),
+        item_image: it.itemImage ? String(it.itemImage).trim() : null,
+        etc_otc: '일반의약품',
+        ingredients: paren ? paren[1].trim() : null,
+        source: '식약처 e약은요',
+      });
+    }
+  };
+
+  const pushPrmsn = (list) => {
+    const activePrmsn = list.filter((it) => String(it.CANCEL_NAME || '').trim() === '정상');
+    const orderedPrmsn = activePrmsn.length > 0 ? activePrmsn : list;
+    for (const it of orderedPrmsn) {
+      addCandidate({
+        item_name: cleanDrugText(it.ITEM_NAME),
+        entp_name: cleanDrugText(it.ENTP_NAME),
+        item_image: it.BIG_PRDT_IMG_URL ? String(it.BIG_PRDT_IMG_URL).trim() : null,
+        etc_otc: cleanDrugText(it.SPCLTY_PBLC) || '전문의약품',
+        ingredients: cleanDrugText(it.ITEM_INGR_NAME),
+        source: '식약처 허가정보',
+      });
+    }
+  };
+
+  // 부스트된 공식 MFDS 결과를 맨 앞에 추가
+  for (const b of boostLists) {
+    pushEasy(b.eRes);
+    pushPrmsn(b.pRes);
+  }
+  pushEasy(easyList);
+  pushPrmsn(prmsnList);
+
+  // 입력어로 시작하는 약품이 있으면 그 약품들만 우선 노출, 없으면 포함 약품 폴백
+  const results = startsWithList.length > 0 ? startsWithList : containsList;
+  return { configured: true, items: results.slice(0, 12) };
 }
 
 module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
@@ -886,7 +1017,21 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     }
   });
 
-  // 식약처 약품 실시간 검색 (e약은요)
+  // 식약처 약품 실시간 자동완성 (입력어로 시작하는 약품 우선)
+  router.get('/api/medications/suggest', async (req, res, next) => {
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 1) return ok(res, []);
+    if (q.length > 60) return fail(res, 400, '검색어는 60자 이내로 입력해 주세요.');
+    try {
+      const result = await suggestDrugNames(q);
+      if (!result.configured) return ok(res, []);
+      return ok(res, result.items);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // 식약처 약품 실시간 검색 (e약은요 + 허가정보)
   router.get('/api/medications/search', async (req, res, next) => {
     const q = String(req.query.q ?? '').trim();
     if (q.length < 1) return fail(res, 400, '검색할 약 이름을 입력해 주세요.');

@@ -66,7 +66,7 @@ export interface MealPreset {
   label: string;
   kcal: number;
   nutrition: string;
-  meals: ('아침' | '점심' | '저녁' | '간식')[];
+  meals: ('아침' | '점심' | '저녁')[];
 }
 
 export const MEAL_PRESETS: MealPreset[] = [
@@ -77,7 +77,7 @@ export const MEAL_PRESETS: MealPreset[] = [
   { label: '두부조림·나물정식', kcal: 480, nutrition: '탄 58g · 단 24g · 지 13g', meals: ['점심', '저녁'] },
   { label: '소고기 야채죽', kcal: 360, nutrition: '탄 55g · 단 18g · 지 6g', meals: ['아침', '저녁'] },
   { label: '순두부찌개·공기밥', kcal: 580, nutrition: '탄 66g · 단 26g · 지 19g', meals: ['점심', '저녁'] },
-  { label: '그릭요거트·견과류·사과', kcal: 240, nutrition: '탄 28g · 단 11g · 지 9g', meals: ['아침', '간식'] },
+  { label: '그릭요거트·견과류·사과', kcal: 240, nutrition: '탄 28g · 단 11g · 지 9g', meals: ['아침'] },
 ];
 
 export const CONDITION_TAGS = [
