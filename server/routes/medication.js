@@ -807,7 +807,8 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
 
   async function findOwnMedication(conn, userId, medicationId) {
     const [rows] = await conn.query(
-      `SELECT medication_id, drug_name, ${TIME_COL('dose_time')} AS dose_time, reg_method
+      `SELECT medication_id, drug_name, ${TIME_COL('dose_time')} AS dose_time, reg_method,
+              ${DATE_COL('start_date')} AS start_date, ${DATE_COL('end_date')} AS end_date
          FROM medications WHERE medication_id = ? AND user_id = ?`,
       [medicationId, userId],
     );
@@ -921,6 +922,27 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     try {
       const med = await findOwnMedication(pool, req.userId, medicationId);
       if (!med) return fail(res, 404, '수정할 약을 찾을 수 없습니다.');
+
+      // 이미 미복용으로 지난(종료된) 복약 일정은 수정 차단
+      const nowStr = kstNow();
+      const today = nowStr.slice(0, 10);
+      const [nh, nm] = nowStr.slice(11, 16).split(':').map(Number);
+      const nowMin = nh * 60 + nm;
+      const [dh, dm] = String(med.dose_time || '00:00').slice(0, 5).split(':').map(Number);
+      const doseMin = dh * 60 + dm;
+
+      const isEndedPast = Boolean(med.end_date && med.end_date < today);
+      let isEndedTodayMissed = false;
+      if (med.end_date && med.end_date === today && nowMin > doseMin + 120) {
+        const [todayLogs] = await pool.query(
+          'SELECT 1 FROM medi_logs WHERE medication_id = ? AND dosed_at >= ? AND dosed_at < ? LIMIT 1',
+          [medicationId, `${today} 00:00:00`, `${nextDay(today)} 00:00:00`],
+        );
+        isEndedTodayMissed = todayLogs.length === 0;
+      }
+      if (isEndedPast || isEndedTodayMissed) {
+        return fail(res, 400, '이미 미복용으로 지난 복약 일정은 수정할 수 없어요.');
+      }
 
       await pool.query(
         `UPDATE medications

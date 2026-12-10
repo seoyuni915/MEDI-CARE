@@ -41,13 +41,16 @@ import {
   syncDoseReminders,
 } from '@/features/medication/notifications';
 import {
+  DOSE_WINDOW_MINUTES,
   buildCalendar,
   buildSchedule,
   dayDot,
   formatDayTitle,
   formatDoseTime,
   groupLogsByDay,
+  isActiveOn,
   monthlyAdherence,
+  toMinutes,
   todayKey,
   toMonthKey,
 } from '@/features/medication/schedule';
@@ -135,8 +138,12 @@ export default function MedicationTabScreen() {
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // 복약 일정 수정 모달 상태 (#8)
-  const [editTarget, setEditTarget] = useState<MedicationItem | null>(null);
+  // 복약 일정 수정 모달 상태 (단일 약 수정 + 묶음 약 일괄 수정 지원)
+  const [editTarget, setEditTarget] = useState<
+    | { mode: 'single'; item: MedicationItem }
+    | { mode: 'group'; periodLabel: string; items: MedicationItem[] }
+    | null
+  >(null);
   const [editName, setEditName] = useState('');
   const [editTime, setEditTime] = useState('');
   const [editStartDate, setEditStartDate] = useState('');
@@ -433,7 +440,7 @@ export default function MedicationTabScreen() {
   };
 
   const openEditModal = (med: MedicationItem) => {
-    setEditTarget(med);
+    setEditTarget({ mode: 'single', item: med });
     setEditName(med.drug_name);
     setEditTime(formatDoseTime(med.dose_time));
     setEditStartDate(med.start_date ? med.start_date.slice(0, 10) : todayKey());
@@ -443,13 +450,38 @@ export default function MedicationTabScreen() {
     setEditSuggestOpen(false);
   };
 
+  const openGroupEditModal = (periodLabel: string, items: MedicationItem[]) => {
+    if (items.length === 0) return;
+    const base = items[0];
+    setEditTarget({ mode: 'group', periodLabel, items });
+    setEditName('');
+    setEditTime(formatDoseTime(base.dose_time));
+    setEditStartDate(base.start_date ? base.start_date.slice(0, 10) : todayKey());
+    setEditDays(String(diffDaysInclusive(base.start_date, base.end_date)));
+    setEditError('');
+    setEditSuggestions([]);
+    setEditSuggestOpen(false);
+  };
+
+  const isSlotLockedMissed = (slot: MedicationItem) => {
+    const today = todayKey();
+    if (slot.end_date && slot.end_date.slice(0, 10) < today) return true;
+    if (!isActiveOn(slot, today)) return false;
+    const takenToday = Boolean(logsByDay.get(today)?.has(slot.medication_id));
+    if (takenToday) return false;
+    const nowObj = new Date();
+    const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
+    return nowMin > toMinutes(slot.dose_time) + DOSE_WINDOW_MINUTES;
+  };
+
   const handleSaveEdit = async () => {
     if (!editTarget || editSaving) return;
+    const isGroup = editTarget.mode === 'group';
     const name = editName.trim();
     const time = editTime.trim();
     const start = editStartDate.trim();
     const days = Number(editDays);
-    if (!name || name.length > 100) {
+    if (!isGroup && (!name || name.length > 100)) {
       setEditError('약 이름을 100자 이내로 입력해 주세요.');
       return;
     }
@@ -469,12 +501,25 @@ export default function MedicationTabScreen() {
     setEditSaving(true);
     setEditError('');
     try {
-      await updateMedication(editTarget.medication_id, {
-        drug_name: name,
-        dose_time: time,
-        start_date: start,
-        duration_days: days,
-      });
+      if (isGroup) {
+        await Promise.all(
+          editTarget.items.map((med) =>
+            updateMedication(med.medication_id, {
+              drug_name: med.drug_name,
+              dose_time: time,
+              start_date: start,
+              duration_days: days,
+            }),
+          ),
+        );
+      } else {
+        await updateMedication(editTarget.item.medication_id, {
+          drug_name: name,
+          dose_time: time,
+          start_date: start,
+          duration_days: days,
+        });
+      }
       setEditTarget(null);
       await load();
     } catch (err) {
@@ -761,6 +806,12 @@ export default function MedicationTabScreen() {
                           ...prev,
                           [group.time]: !prev[group.time],
                         }))
+                      }
+                      onBatchEdit={() =>
+                        openGroupEditModal(
+                          group.periodLabel,
+                          group.items.map((it) => it.medication),
+                        )
                       }
                       onEditItem={(med) => openEditModal(med)}
                       onDeleteItem={(med) =>
@@ -1156,39 +1207,45 @@ export default function MedicationTabScreen() {
                           <Text style={styles.slotListTitle}>
                             등록된 복용 일정 ({group.items.length}건)
                           </Text>
-                          {group.items.map((slot) => (
-                            <View key={slot.medication_id} style={styles.slotRow}>
-                              <View style={{ flex: 1 }}>
-                                <Text style={styles.slotTime}>
-                                  {formatDoseTime(slot.dose_time)} 복용
-                                </Text>
-                                <Text style={styles.slotPeriod}>
-                                  {slot.start_date && slot.end_date
-                                    ? `${slot.start_date.slice(0, 10)} ~ ${slot.end_date.slice(0, 10)}`
-                                    : '상시 복용'}
-                                </Text>
+                          {group.items.map((slot) => {
+                            const lockedMissed = isSlotLockedMissed(slot);
+                            return (
+                              <View key={slot.medication_id} style={styles.slotRow}>
+                                <View style={{ flex: 1 }}>
+                                  <Text style={styles.slotTime}>
+                                    {formatDoseTime(slot.dose_time)} 복용
+                                  </Text>
+                                  <Text style={styles.slotPeriod}>
+                                    {slot.start_date && slot.end_date
+                                      ? `${slot.start_date.slice(0, 10)} ~ ${slot.end_date.slice(0, 10)}`
+                                      : '상시 복용'}
+                                    {lockedMissed ? ' · 미복용 경과' : ''}
+                                  </Text>
+                                </View>
+                                {!lockedMissed ? (
+                                  <Pressable
+                                    onPress={() => openEditModal(slot)}
+                                    style={styles.slotActionBtn}
+                                    accessibilityRole="button"
+                                  >
+                                    <Text style={styles.slotEditText}>수정</Text>
+                                  </Pressable>
+                                ) : null}
+                                <Pressable
+                                  onPress={() =>
+                                    setDeleteTarget({
+                                      drugName: slot.drug_name,
+                                      items: [slot],
+                                    })
+                                  }
+                                  style={[styles.slotActionBtn, styles.slotDeleteBtn]}
+                                  accessibilityRole="button"
+                                >
+                                  <Text style={styles.slotDeleteText}>삭제</Text>
+                                </Pressable>
                               </View>
-                              <Pressable
-                                onPress={() => openEditModal(slot)}
-                                style={styles.slotActionBtn}
-                                accessibilityRole="button"
-                              >
-                                <Text style={styles.slotEditText}>수정</Text>
-                              </Pressable>
-                              <Pressable
-                                onPress={() =>
-                                  setDeleteTarget({
-                                    drugName: slot.drug_name,
-                                    items: [slot],
-                                  })
-                                }
-                                style={[styles.slotActionBtn, styles.slotDeleteBtn]}
-                                accessibilityRole="button"
-                              >
-                                <Text style={styles.slotDeleteText}>삭제</Text>
-                              </Pressable>
-                            </View>
-                          ))}
+                            );
+                          })}
                         </View>
 
                         {/* 내가 기록한 부작용 · 불편 증상 메모 내역 (#10) */}
@@ -1321,87 +1378,112 @@ export default function MedicationTabScreen() {
             }}
           />
           <View style={styles.editModalCard}>
-            <Text style={styles.editModalTitle}>복약 일정 수정</Text>
+            <Text style={styles.editModalTitle}>
+              {editTarget?.mode === 'group'
+                ? `${editTarget.periodLabel} 일괄 수정 (${editTarget.items.length}종)`
+                : '복약 일정 수정'}
+            </Text>
             <Text style={styles.editModalSub}>
-              약 이름, 복용 시간, 기간을 수정할 수 있어요.
+              {editTarget?.mode === 'group'
+                ? '함께 복용하는 약들의 복용 시간과 기간을 한 번에 수정할 수 있어요.'
+                : '약 이름, 복용 시간, 기간을 수정할 수 있어요.'}
             </Text>
 
-            <Text style={styles.editLabel}>약 이름</Text>
-            <TextInput
-              value={editName}
-              onChangeText={(t) => {
-                setEditName(t);
-                triggerEditSuggest(t);
-              }}
-              onFocus={() => {
-                if (editName.trim().length >= 1) {
-                  triggerEditSuggest(editName);
-                }
-              }}
-              placeholder="예: 타이레놀, 노바스크정 5mg"
-              placeholderTextColor={colors.muted}
-              maxLength={100}
-              style={styles.editInput}
-            />
-            {editSuggestOpen &&
-            (editSuggestLoading || editSuggestions.length > 0) ? (
-              <View style={styles.suggestBox}>
-                {editSuggestLoading && editSuggestions.length === 0 ? (
-                  <View style={styles.suggestLoadingRow}>
-                    <ActivityIndicator size="small" color={colors.teal} />
-                    <Text style={styles.suggestLoadingText}>
-                      &apos;{editName.trim()}&apos;로 시작하는 약품 찾는 중...
-                    </Text>
-                  </View>
-                ) : (
-                  <ScrollView
-                    nestedScrollEnabled
-                    keyboardShouldPersistTaps="handled"
-                    style={styles.suggestScroll}
+            {editTarget?.mode === 'group' ? (
+              <View style={styles.groupEditListBox}>
+                <Text style={styles.groupEditListTitle}>
+                  함께 수정되는 약 ({editTarget.items.length}종)
+                </Text>
+                {editTarget.items.map((med) => (
+                  <Text
+                    key={med.medication_id}
+                    style={styles.groupEditListItem}
+                    numberOfLines={1}
                   >
-                    {editSuggestions.map((item, sIdx) => (
-                      <Pressable
-                        key={`${item.item_name ?? 'es'}-${sIdx}`}
-                        onPress={() => {
-                          setEditName(item.item_name ?? editName);
-                          setEditSuggestOpen(false);
-                          setEditSuggestions([]);
-                        }}
-                        style={({ pressed }) => [
-                          styles.suggestRow,
-                          sIdx > 0 && styles.suggestRowBorder,
-                          pressed && { backgroundColor: '#F1F5F9' },
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        {item.item_image ? (
-                          <Image
-                            source={{ uri: item.item_image }}
-                            style={styles.suggestImg}
-                            contentFit="contain"
-                          />
-                        ) : (
-                          <View style={styles.suggestImgFallback}>
-                            <Text style={{ fontSize: 13 }}>💊</Text>
-                          </View>
-                        )}
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.suggestName} numberOfLines={1}>
-                            {item.item_name}
-                          </Text>
-                          <Text style={styles.suggestMeta} numberOfLines={1}>
-                            {[item.etc_otc, item.entp_name]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                        </View>
-                        <Text style={styles.suggestPick}>선택</Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                )}
+                    • {med.drug_name}
+                  </Text>
+                ))}
               </View>
-            ) : null}
+            ) : (
+              <>
+                <Text style={styles.editLabel}>약 이름</Text>
+                <TextInput
+                  value={editName}
+                  onChangeText={(t) => {
+                    setEditName(t);
+                    triggerEditSuggest(t);
+                  }}
+                  onFocus={() => {
+                    if (editName.trim().length >= 1) {
+                      triggerEditSuggest(editName);
+                    }
+                  }}
+                  placeholder="예: 타이레놀, 노바스크정 5mg"
+                  placeholderTextColor={colors.muted}
+                  maxLength={100}
+                  style={styles.editInput}
+                />
+                {editSuggestOpen &&
+                (editSuggestLoading || editSuggestions.length > 0) ? (
+                  <View style={styles.suggestBox}>
+                    {editSuggestLoading && editSuggestions.length === 0 ? (
+                      <View style={styles.suggestLoadingRow}>
+                        <ActivityIndicator size="small" color={colors.teal} />
+                        <Text style={styles.suggestLoadingText}>
+                          &apos;{editName.trim()}&apos;로 시작하는 약품 찾는 중...
+                        </Text>
+                      </View>
+                    ) : (
+                      <ScrollView
+                        nestedScrollEnabled
+                        keyboardShouldPersistTaps="handled"
+                        style={styles.suggestScroll}
+                      >
+                        {editSuggestions.map((item, sIdx) => (
+                          <Pressable
+                            key={`${item.item_name ?? 'es'}-${sIdx}`}
+                            onPress={() => {
+                              setEditName(item.item_name ?? editName);
+                              setEditSuggestOpen(false);
+                              setEditSuggestions([]);
+                            }}
+                            style={({ pressed }) => [
+                              styles.suggestRow,
+                              sIdx > 0 && styles.suggestRowBorder,
+                              pressed && { backgroundColor: '#F1F5F9' },
+                            ]}
+                            accessibilityRole="button"
+                          >
+                            {item.item_image ? (
+                              <Image
+                                source={{ uri: item.item_image }}
+                                style={styles.suggestImg}
+                                contentFit="contain"
+                              />
+                            ) : (
+                              <View style={styles.suggestImgFallback}>
+                                <Text style={{ fontSize: 13 }}>💊</Text>
+                              </View>
+                            )}
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.suggestName} numberOfLines={1}>
+                                {item.item_name}
+                              </Text>
+                              <Text style={styles.suggestMeta} numberOfLines={1}>
+                                {[item.etc_otc, item.entp_name]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </Text>
+                            </View>
+                            <Text style={styles.suggestPick}>선택</Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    )}
+                  </View>
+                ) : null}
+              </>
+            )}
 
             <View style={styles.editTwoCol}>
               <View style={{ flex: 1 }}>
@@ -1470,7 +1552,11 @@ export default function MedicationTabScreen() {
                 {editSaving ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.editSaveText}>저장하기</Text>
+                  <Text style={styles.editSaveText}>
+                    {editTarget?.mode === 'group'
+                      ? `${editTarget.items.length}종 한 번에 저장`
+                      : '저장하기'}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -1594,6 +1680,7 @@ function GroupedDoseCard({
   items,
   expanded,
   onToggle,
+  onBatchEdit,
   onEditItem,
   onDeleteItem,
   onOpenInfoItem,
@@ -1603,6 +1690,7 @@ function GroupedDoseCard({
   items: ScheduleItem[];
   expanded: boolean;
   onToggle: () => void;
+  onBatchEdit: () => void;
   onEditItem: (med: MedicationItem) => void;
   onDeleteItem: (med: MedicationItem) => void;
   onOpenInfoItem: (med: MedicationItem) => void;
@@ -1612,6 +1700,8 @@ function GroupedDoseCard({
   const missedCount = items.filter((i) => i.status === 'missed').length;
   const allTaken = takenCount === items.length;
   const hasNow = nowItems.length > 0;
+  // 미복용으로 넘어간 약이 없는 경우에만 일괄 수정 허용
+  const canBatchEdit = missedCount === 0;
 
   const statusText = allTaken
     ? `복용 완료 (${takenCount}/${items.length}종 · +${takenCount * 20}P)`
@@ -1698,6 +1788,15 @@ function GroupedDoseCard({
             {expanded ? '상세 접기 ▴' : `상세보기 (${items.length}종) ▾`}
           </Text>
         </Pressable>
+        {canBatchEdit ? (
+          <Pressable
+            onPress={onBatchEdit}
+            accessibilityRole="button"
+            style={styles.doseActionBtn}
+          >
+            <Text style={styles.doseActionText}>일괄 수정</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {expanded ? (
@@ -1736,13 +1835,15 @@ function GroupedDoseCard({
                 >
                   <Text style={styles.slotEditText}>정보</Text>
                 </Pressable>
-                <Pressable
-                  onPress={() => onEditItem(it.medication)}
-                  style={styles.slotActionBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.slotEditText}>수정</Text>
-                </Pressable>
+                {it.status !== 'missed' ? (
+                  <Pressable
+                    onPress={() => onEditItem(it.medication)}
+                    style={styles.slotActionBtn}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.slotEditText}>수정</Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   onPress={() => onDeleteItem(it.medication)}
                   style={[styles.slotActionBtn, styles.slotDeleteBtn]}
@@ -1850,13 +1951,15 @@ function DoseCard({
         >
           <Text style={styles.doseActionText}>약 정보</Text>
         </Pressable>
-        <Pressable
-          onPress={onEdit}
-          accessibilityRole="button"
-          style={styles.doseActionBtn}
-        >
-          <Text style={styles.doseActionText}>일정 수정</Text>
-        </Pressable>
+        {status !== 'missed' ? (
+          <Pressable
+            onPress={onEdit}
+            accessibilityRole="button"
+            style={styles.doseActionBtn}
+          >
+            <Text style={styles.doseActionText}>일정 수정</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           onPress={onDelete}
           accessibilityRole="button"
@@ -2723,5 +2826,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     color: '#1E293B',
+  },
+  groupEditListBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    gap: 4,
+  },
+  groupEditListTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.tealDark,
+    marginBottom: 2,
+  },
+  groupEditListItem: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
   },
 });
