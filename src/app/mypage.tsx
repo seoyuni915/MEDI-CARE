@@ -13,7 +13,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Image } from 'expo-image';
 import type { PublicUser } from '../../types/database';
 import { BackHeader, Screen } from '@/components/ui';
-import { colors, sizes } from '@/constants/theme';
+import { colors, shadows, sizes } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, request } from '@/lib/api';
 import { formatBloodType, manAge } from '@/lib/format';
@@ -167,7 +167,7 @@ export default function MyPage() {
     : '혈액형·기저질환·보호자 연락망을 관리해요';
 
   return (
-    <Screen background="#F8FAFC">
+    <Screen background={colors.canvas}>
       <BackHeader
         title="마이페이지"
         sub="내 정보·포인트·알림 설정을 관리해요"
@@ -485,13 +485,14 @@ export default function MyPage() {
 }
 
 const styles = StyleSheet.create({
-  body: { paddingHorizontal: 22, paddingTop: 10, paddingBottom: 40 },
+  body: { paddingHorizontal: sizes.gutter, paddingTop: 6, paddingBottom: 40 },
   profileCard: {
     padding: 18,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.lineSoft,
     backgroundColor: colors.white,
+    ...shadows.card,
   },
   profileTopRow: {
     flexDirection: 'row',
@@ -594,10 +595,11 @@ const styles = StyleSheet.create({
     minHeight: 56,
     marginBottom: 10,
     paddingHorizontal: 18,
-    borderRadius: sizes.radius,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.lineSoft,
     backgroundColor: colors.white,
+    ...shadows.pill,
     justifyContent: 'space-between',
   },
   itemLg: { paddingVertical: 14 },

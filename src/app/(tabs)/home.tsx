@@ -13,8 +13,8 @@ import {
 import { router, useFocusEffect } from 'expo-router';
 import { Image } from 'expo-image';
 import type { AiDiagnosis, InbodyReport, Medication, PublicUser } from '../../../types/database';
-import { Screen } from '@/components/ui';
-import { colors } from '@/constants/theme';
+import { AppTabHeader, Screen } from '@/components/ui';
+import { colors, shadows, sizes } from '@/constants/theme';
 import { NetworkError, request } from '@/lib/api';
 
 // 핵심 메뉴 아이콘 이미지
@@ -70,7 +70,7 @@ export interface HomeData {
   insuranceSummary?: HomeInsuranceSummary;
 }
 
-const SLIDE_LABELS = ['복약', '건강·식단', '실비 청구', '보험 진단'] as const;
+const SLIDE_LABELS = ['복약', '건강·식단', '실비', '보험 진단'] as const;
 const CLAIM_STATUS_LABEL: Record<string, string> = {
   REQ: '접수 완료',
   REV: '심사 중',
@@ -243,47 +243,20 @@ export default function Home() {
       : '복약·검진 이력으로 중복 보장과 보장 공백을 점검해 드려요 ›';
 
   return (
-    <Screen background="#FFFFFF">
+    <Screen background={colors.canvas}>
       <StatusBar barStyle="dark-content" />
+
+      <AppTabHeader
+        title={`안녕하세요, ${userName}님`}
+        sub="오늘도 건강한 하루를 시작해요"
+        points={data ? points : null}
+      />
 
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* 상단 헤더 영역 */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Text style={styles.greetingTitle} numberOfLines={1}>
-              안녕하세요, {userName}님
-            </Text>
-            <Text style={styles.greetingSubtitle}>
-              오늘도 건강한 하루를 시작해요
-            </Text>
-          </View>
-
-          <View style={styles.headerRight}>
-            <TouchableOpacity
-              style={styles.pointPill}
-              activeOpacity={0.8}
-              onPress={() => router.push('/rewards?tab=history')}
-              accessibilityRole="button"
-              accessibilityLabel="보유 포인트 내역 보기"
-            >
-              <Text style={styles.pointPillText}>{formattedPoints}P</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.myButton}
-              activeOpacity={0.8}
-              onPress={() => router.push('/mypage')}
-              accessibilityRole="button"
-              accessibilityLabel="마이페이지"
-            >
-              <Text style={styles.myButtonText}>MY</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
         {/* 네트워크/로드 오류 시 재시도 배너 */}
         {error ? (
           <View style={styles.errorBox}>
@@ -311,48 +284,60 @@ export default function Home() {
             onScroll={handleCarouselScroll}
             onMomentumScrollEnd={handleCarouselScroll}
           >
-            {/* 1. 오늘의 복약 요약 */}
+            {/* 1. 오늘의 복약 요약 (시그니처 딥틸 히어로 카드) */}
             <TouchableOpacity
-              activeOpacity={0.9}
+              activeOpacity={0.92}
               onPress={() => router.push('/medication')}
               style={[
                 styles.summaryCard,
                 styles.slideCard,
+                styles.slideMedHero,
                 slideWidth > 0 && { width: slideWidth },
               ]}
             >
               <View style={styles.summaryTopRow}>
-                <Text style={styles.summaryLabel}>💊 오늘의 복약 요약</Text>
-                <View style={styles.summaryBadge}>
-                  <Text style={styles.summaryBadgeText}>{medBadge}</Text>
+                <View style={styles.slideLabelRow}>
+                  <View style={[styles.slideAccentDot, { backgroundColor: '#5EEAD4' }]} />
+                  <Text style={[styles.summaryLabel, { color: '#CCFBF1' }]}>
+                    오늘의 복약 요약
+                  </Text>
+                </View>
+                <View style={styles.badgeHero}>
+                  <Text style={styles.badgeHeroText}>{medBadge}</Text>
                 </View>
               </View>
-              <Text style={styles.summaryTitle} numberOfLines={1}>
+              <Text style={[styles.summaryTitle, { color: '#FFFFFF' }]} numberOfLines={1}>
                 {medHeadline}
               </Text>
-              <View style={styles.progressTrack}>
+              <View style={[styles.progressTrack, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
                 <View
-                  style={[styles.progressFill, { width: `${medProgressPct}%` }]}
+                  style={[
+                    styles.progressFill,
+                    { width: `${medProgressPct}%`, backgroundColor: '#5EEAD4' },
+                  ]}
                 />
               </View>
-              <Text style={styles.summaryNextAlert} numberOfLines={1}>
+              <Text style={[styles.summaryNextAlert, { color: '#D1FAE5' }]} numberOfLines={1}>
                 {medSub}
               </Text>
             </TouchableOpacity>
 
             {/* 2. 오늘의 건강·식단 요약 */}
             <TouchableOpacity
-              activeOpacity={0.9}
+              activeOpacity={0.92}
               onPress={() => router.push('/health')}
               style={[
                 styles.summaryCard,
                 styles.slideCard,
-                styles.slideHealth,
+                styles.slideLightCard,
                 slideWidth > 0 && { width: slideWidth },
               ]}
             >
               <View style={styles.summaryTopRow}>
-                <Text style={styles.summaryLabel}>❤️ 오늘의 건강 · 식단 요약</Text>
+                <View style={styles.slideLabelRow}>
+                  <View style={[styles.slideAccentDot, { backgroundColor: '#059669' }]} />
+                  <Text style={styles.summaryLabel}>오늘의 건강 · 식단</Text>
+                </View>
                 <View style={[styles.summaryBadge, styles.badgeHealth]}>
                   <Text style={[styles.summaryBadgeText, { color: '#047857' }]}>
                     {healthBadge}
@@ -362,7 +347,7 @@ export default function Home() {
               <Text style={styles.summaryTitle} numberOfLines={1}>
                 {healthHeadline}
               </Text>
-              <View style={[styles.progressTrack, { backgroundColor: '#D1FAE5' }]}>
+              <View style={[styles.progressTrack, { backgroundColor: '#E2E8F0' }]}>
                 <View
                   style={[
                     styles.progressFill,
@@ -377,19 +362,27 @@ export default function Home() {
 
             {/* 3. 실비 청구 현황 */}
             <TouchableOpacity
-              activeOpacity={0.9}
+              activeOpacity={0.92}
               onPress={() =>
                 router.push(claimCount > 0 ? '/claim?tab=history' : '/claim')
               }
               style={[
                 styles.summaryCard,
                 styles.slideCard,
-                styles.slideClaim,
+                styles.slideLightCard,
                 slideWidth > 0 && { width: slideWidth },
               ]}
             >
               <View style={styles.summaryTopRow}>
-                <Text style={styles.summaryLabel}>🧾 실비 청구 현황</Text>
+                <View style={styles.slideLabelRow}>
+                  <View
+                    style={[
+                      styles.slideAccentDot,
+                      { backgroundColor: claimSup > 0 ? '#DC2626' : '#2563EB' },
+                    ]}
+                  />
+                  <Text style={styles.summaryLabel}>실비 청구 현황</Text>
+                </View>
                 <View
                   style={[
                     styles.summaryBadge,
@@ -416,7 +409,7 @@ export default function Home() {
 
             {/* 4. AI 보험 진단 요약 */}
             <TouchableOpacity
-              activeOpacity={0.9}
+              activeOpacity={0.92}
               onPress={() => router.push('/insurance')}
               style={[
                 styles.summaryCard,
@@ -426,9 +419,12 @@ export default function Home() {
               ]}
             >
               <View style={styles.summaryTopRow}>
-                <Text style={[styles.summaryLabel, { color: '#CBD5E1' }]}>
-                  🛡️ AI 보험 진단 요약
-                </Text>
+                <View style={styles.slideLabelRow}>
+                  <View style={[styles.slideAccentDot, { backgroundColor: '#34D399' }]} />
+                  <Text style={[styles.summaryLabel, { color: '#CBD5E1' }]}>
+                    AI 보험 진단 요약
+                  </Text>
+                </View>
                 <View style={styles.badgeNavy}>
                   <Text style={styles.badgeNavyText}>{insBadge}</Text>
                 </View>
@@ -465,6 +461,7 @@ export default function Home() {
                       styles.slidePillText,
                       active && styles.slidePillTextActive,
                     ]}
+                    numberOfLines={1}
                   >
                     {label}
                   </Text>
@@ -481,60 +478,80 @@ export default function Home() {
           <View style={styles.menuRow}>
             <TouchableOpacity
               style={styles.menuCard}
-              activeOpacity={0.75}
+              activeOpacity={0.82}
               onPress={() => router.push('/health')}
             >
-              <Image
-                source={ICONS.heart}
-                style={styles.menuIconImage}
-                contentFit="contain"
-              />
+              <View style={styles.menuCardTop}>
+                <View style={[styles.menuIconWrap, { backgroundColor: '#ECFDF5' }]}>
+                  <Image
+                    source={ICONS.heart}
+                    style={styles.menuIconImage}
+                    contentFit="contain"
+                  />
+                </View>
+                <Text style={styles.menuChevron}>›</Text>
+              </View>
               <Text style={styles.menuCardTitle}>건강</Text>
-              <Text style={styles.menuCardSub}>식단·칼로리·인바디</Text>
+              <Text style={styles.menuCardSub}>식단 · 칼로리 · 인바디</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.menuCard}
-              activeOpacity={0.75}
+              activeOpacity={0.82}
               onPress={() => router.push('/medication')}
             >
-              <Image
-                source={ICONS.pill}
-                style={styles.menuIconImage}
-                contentFit="contain"
-              />
+              <View style={styles.menuCardTop}>
+                <View style={[styles.menuIconWrap, { backgroundColor: '#E6F7F4' }]}>
+                  <Image
+                    source={ICONS.pill}
+                    style={styles.menuIconImage}
+                    contentFit="contain"
+                  />
+                </View>
+                <Text style={styles.menuChevron}>›</Text>
+              </View>
               <Text style={styles.menuCardTitle}>복약</Text>
-              <Text style={styles.menuCardSub}>캘린더·약 추가·부작용</Text>
+              <Text style={styles.menuCardSub}>캘린더 · 약 추가 · 부작용</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.menuRow}>
             <TouchableOpacity
               style={styles.menuCard}
-              activeOpacity={0.75}
+              activeOpacity={0.82}
               onPress={() => router.push('/claim')}
             >
-              <Image
-                source={ICONS.receipt}
-                style={styles.menuIconImage}
-                contentFit="contain"
-              />
+              <View style={styles.menuCardTop}>
+                <View style={[styles.menuIconWrap, { backgroundColor: '#EFF6FF' }]}>
+                  <Image
+                    source={ICONS.receipt}
+                    style={styles.menuIconImage}
+                    contentFit="contain"
+                  />
+                </View>
+                <Text style={styles.menuChevron}>›</Text>
+              </View>
               <Text style={styles.menuCardTitle}>실비</Text>
-              <Text style={styles.menuCardSub}>영수증 촬영·청구</Text>
+              <Text style={styles.menuCardSub}>영수증 촬영 · 간편 청구</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.menuCard}
-              activeOpacity={0.75}
+              activeOpacity={0.82}
               onPress={() => router.push('/insurance')}
             >
-              <Image
-                source={ICONS.shield}
-                style={styles.menuIconImage}
-                contentFit="contain"
-              />
+              <View style={styles.menuCardTop}>
+                <View style={[styles.menuIconWrap, { backgroundColor: '#F3E8FF' }]}>
+                  <Image
+                    source={ICONS.shield}
+                    style={styles.menuIconImage}
+                    contentFit="contain"
+                  />
+                </View>
+                <Text style={styles.menuChevron}>›</Text>
+              </View>
               <Text style={styles.menuCardTitle}>보험</Text>
-              <Text style={styles.menuCardSub}>AI 보장 진단·비교</Text>
+              <Text style={styles.menuCardSub}>AI 보장 진단 · 상품 비교</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -550,55 +567,69 @@ export default function Home() {
               accessibilityLabel="보유 포인트 내역 보기"
             >
               <Text style={styles.rewardPointLink}>
-                보유 {formattedPoints} P &gt;
+                보유 {formattedPoints}P ›
               </Text>
             </TouchableOpacity>
           </View>
 
           <TouchableOpacity
             style={styles.missionItem}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
             onPress={() =>
               router.push(medsTotal === 0 ? '/medication-add' : '/medication')
             }
           >
             <Text style={styles.missionItemText} numberOfLines={1}>
               {allMedsDone
-                ? `오늘 복약 완료 (${medsTaken}/${medsTotal}회 달성)`
+                ? `오늘 복약 완료 (${medsTaken}/${medsTotal}회)`
                 : nextMed
                   ? `복약 인증 · ${nextMed.drug_name}`
                   : '복용할 처방약 등록하고 알림 받기'}
             </Text>
-            <Text
-              style={
-                allMedsDone ? styles.missionDoneText : styles.missionActionText
-              }
+            <View
+              style={[
+                styles.missionPill,
+                allMedsDone ? styles.missionPillDone : styles.missionPillTodo,
+              ]}
             >
-              {allMedsDone
-                ? '+20P 적립됨'
-                : medsTotal > 0
-                  ? '+20P 받기'
-                  : '약 등록 ›'}
-            </Text>
+              <Text
+                style={
+                  allMedsDone ? styles.missionDoneText : styles.missionActionText
+                }
+              >
+                {allMedsDone
+                  ? '완료 +20P'
+                  : medsTotal > 0
+                    ? '+20P 받기'
+                    : '약 등록'}
+              </Text>
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.missionItem}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
             onPress={() => router.push('/health')}
           >
             <Text style={styles.missionItemText} numberOfLines={1}>
               {dietDone
-                ? `오늘 식단 기록 완료 (${dietsCount}끼 · ${totalKcal.toLocaleString()}kcal)`
+                ? `오늘 식단 완료 (${dietsCount}끼 · ${totalKcal.toLocaleString()}kcal)`
                 : '오늘 식단 · 칼로리 기록하기'}
             </Text>
-            <Text
-              style={
-                dietDone ? styles.missionDoneText : styles.missionActionText
-              }
+            <View
+              style={[
+                styles.missionPill,
+                dietDone ? styles.missionPillDone : styles.missionPillTodo,
+              ]}
             >
-              {dietDone ? '+5P 적립됨' : '+5P 받기'}
-            </Text>
+              <Text
+                style={
+                  dietDone ? styles.missionDoneText : styles.missionActionText
+                }
+              >
+                {dietDone ? '완료 +5P' : '+5P 받기'}
+              </Text>
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -619,16 +650,22 @@ export default function Home() {
           onPress={() => router.push('/emergency')}
           accessibilityRole="button"
           accessibilityLabel="비상 응급수첩 열기"
-          style={({ pressed }) => [styles.sosBanner, pressed && { opacity: 0.85 }]}
+          style={({ pressed }) => [
+            styles.sosBanner,
+            pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] },
+          ]}
         >
-          <Text style={styles.sosBannerText}>🚨 비상 응급수첩</Text>
+          <View style={styles.sosBadge}>
+            <Text style={styles.sosBadgeText}>SOS</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sosBannerText}>비상 응급수첩</Text>
+            <Text style={styles.sosBannerSub}>
+              혈액형 · 알러지 · 복용약 · 보호자 즉시 확인
+            </Text>
+          </View>
           <Text style={styles.sosBannerArrow}>열기 ›</Text>
         </Pressable>
-
-        {/* 하단 안내 문구 */}
-        <Text style={styles.footerHint}>
-          원하는 메뉴를 눌러 건강 관리를 시작하세요
-        </Text>
       </ScrollView>
     </Screen>
   );
@@ -637,65 +674,11 @@ export default function Home() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
   },
   scrollContent: {
-    paddingHorizontal: 22,
-    paddingTop: 18,
-    paddingBottom: 36,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 20,
-  },
-  headerLeft: {
-    flex: 1,
-  },
-  greetingTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#1E293B',
-    letterSpacing: -0.5,
-    marginBottom: 4,
-  },
-  greetingSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#94A3B8',
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 2,
-  },
-  pointPill: {
-    backgroundColor: '#E6F6F2',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-  },
-  pointPillText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F766E',
-  },
-  myButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  myButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 4,
+    paddingBottom: 32,
   },
   errorBox: {
     flexDirection: 'row',
@@ -705,7 +688,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 12,
     backgroundColor: '#FEF2F2',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   errorText: {
     fontSize: 13,
@@ -728,28 +711,54 @@ const styles = StyleSheet.create({
     color: colors.error,
   },
   carouselWrap: {
-    marginBottom: 24,
+    marginBottom: 22,
   },
   summaryCard: {
-    backgroundColor: '#E6F7F2',
     borderRadius: 22,
     padding: 20,
   },
   slideCard: {
-    minHeight: 138,
+    minHeight: 148,
     justifyContent: 'space-between',
   },
-  slideHealth: {
-    backgroundColor: '#ECFDF5',
+  slideMedHero: {
+    backgroundColor: colors.tealDark,
+    ...shadows.cardMd,
   },
-  slideClaim: {
-    backgroundColor: '#EFF6FF',
+  slideLightCard: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    ...shadows.card,
   },
   slideInsurance: {
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.navy,
+    ...shadows.cardMd,
+  },
+  slideLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  slideAccentDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  badgeHero: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+  },
+  badgeHeroText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
   },
   badgeHealth: {
-    backgroundColor: '#D1FAE5',
+    backgroundColor: '#DCFCE7',
   },
   badgeBlue: {
     backgroundColor: '#DBEAFE',
@@ -758,7 +767,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#FEE2E2',
   },
   badgeNavy: {
-    backgroundColor: '#334155',
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: 12,
@@ -767,37 +778,41 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     color: '#5EEAD4',
+    fontVariant: ['tabular-nums'],
   },
   slideSpacerText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#475569',
+    color: colors.ink4,
     lineHeight: 19,
   },
   slideNavySub: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#94A3B8',
+    color: '#CBD5E1',
     lineHeight: 19,
   },
   slideNavRow: {
     flexDirection: 'row',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
     alignItems: 'center',
     gap: 6,
     marginTop: 10,
   },
   slidePill: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 6,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: '#E9EEF3',
   },
   slidePillActive: {
-    backgroundColor: '#E6F7F2',
+    backgroundColor: colors.white,
+    ...shadows.pill,
   },
   slideDot: {
     width: 6,
@@ -806,26 +821,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#CBD5E1',
   },
   slideDotActive: {
-    backgroundColor: '#14806C',
+    backgroundColor: colors.teal,
   },
   slidePillText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#64748B',
+    color: colors.muted,
   },
   slidePillTextActive: {
-    color: '#0F766E',
+    color: colors.tealDark,
+    fontWeight: '800',
   },
   summaryTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   summaryLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#334155',
+    color: colors.ink3,
   },
   summaryBadge: {
     backgroundColor: '#CBECE3',
@@ -836,43 +852,45 @@ const styles = StyleSheet.create({
   summaryBadgeText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
+    fontVariant: ['tabular-nums'],
   },
   summaryTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.4,
+    color: colors.ink,
+    letterSpacing: -0.5,
     marginBottom: 14,
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     width: '100%',
-    height: 6,
+    height: 7,
     backgroundColor: '#CBECE3',
-    borderRadius: 3,
+    borderRadius: 4,
     overflow: 'hidden',
     marginBottom: 12,
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#14806C',
-    borderRadius: 3,
+    backgroundColor: colors.teal,
+    borderRadius: 4,
   },
   summaryNextAlert: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#64748B',
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.muted,
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: colors.ink,
     marginBottom: 12,
     letterSpacing: -0.3,
   },
   menuGrid: {
     gap: 12,
-    marginBottom: 24,
+    marginBottom: 22,
   },
   menuRow: {
     flexDirection: 'row',
@@ -880,33 +898,55 @@ const styles = StyleSheet.create({
   },
   menuCard: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.white,
     borderRadius: 20,
-    padding: 18,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: colors.lineSoft,
+    ...shadows.card,
+  },
+  menuCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  menuIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   menuIconImage: {
-    width: 40,
-    height: 40,
-    marginBottom: 14,
+    width: 26,
+    height: 26,
+  },
+  menuChevron: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.faint,
   },
   menuCardTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#0F172A',
-    marginBottom: 4,
+    color: colors.ink,
+    letterSpacing: -0.3,
+    marginBottom: 3,
   },
   menuCardSub: {
     fontSize: 12,
     fontWeight: '500',
-    color: '#94A3B8',
+    color: colors.muted,
   },
   rewardCard: {
-    backgroundColor: '#EAF2FD',
+    backgroundColor: colors.white,
     borderRadius: 22,
     padding: 18,
     marginBottom: 14,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    ...shadows.card,
   },
   rewardHeader: {
     flexDirection: 'row',
@@ -917,18 +957,20 @@ const styles = StyleSheet.create({
   rewardTitle: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#0F172A',
+    color: colors.ink,
+    letterSpacing: -0.2,
   },
   rewardPointLink: {
     fontSize: 13,
     fontWeight: '800',
     color: '#1D4ED8',
+    fontVariant: ['tabular-nums'],
   },
   missionItem: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
+    backgroundColor: colors.canvas,
+    borderRadius: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -936,58 +978,89 @@ const styles = StyleSheet.create({
   },
   missionItemText: {
     flex: 1,
-    marginRight: 8,
+    marginRight: 10,
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: colors.ink2,
+  },
+  missionPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  missionPillDone: {
+    backgroundColor: colors.tealSoft,
+  },
+  missionPillTodo: {
+    backgroundColor: '#DBEAFE',
   },
   missionDoneText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
   },
   missionActionText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#2563EB',
+    color: '#1D4ED8',
   },
   rewardStoreBtn: {
     backgroundColor: '#1D56D8',
-    borderRadius: 12,
+    borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 6,
   },
   rewardStoreBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
+    letterSpacing: -0.2,
   },
   sosBanner: {
-    height: 48,
-    paddingHorizontal: 18,
-    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 18,
     backgroundColor: colors.sosRed,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
+    gap: 12,
+    marginBottom: 8,
+    shadowColor: '#B91C1C',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  sosBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sosBadgeText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: 0.4,
   },
   sosBannerText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '800',
     color: '#FFFFFF',
+    letterSpacing: -0.2,
+  },
+  sosBannerSub: {
+    marginTop: 2,
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#FEE2E2',
   },
   sosBannerArrow: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
     color: '#FFFFFF',
-  },
-  footerHint: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#CBD5E1',
-    textAlign: 'center',
-    marginTop: 4,
   },
 });

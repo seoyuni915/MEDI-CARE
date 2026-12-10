@@ -1,41 +1,84 @@
 import { Platform } from 'react-native';
 
-// Figma(MEDI-CARE 최종본) 색상 토큰
+// MEDI:CARE 디자인 시스템 색상 토큰 (WCAG AA 시니어 가독성 + 계층형 Surface)
 export const colors = {
-  bgMint: '#f2fbf9',
-  ring: '#e5f5f2',
-  teal: '#2a9d8f',
-  tealDark: '#0f766e',
-  tealSoft: '#eaf8f6',
-  ink: '#1e293b',
-  ink2: '#334155',
-  ink3: '#475569',
-  ink4: '#64748b',
-  muted: '#94a3b8',
-  faint: '#cbd5e1',
-  line: '#e2e8f0',
-  field: '#f8fafc',
-  white: '#ffffff',
-  kakao: '#fee500',
-  error: '#dc2626',
+  bgMint: '#F2FBF9',
+  canvas: '#F5F7FA', // 전 탭 공통 부드러운 오프화이트 캔버스
+  ring: '#E5F5F2',
+  teal: '#0D9488', // 브랜드 시그니처 메인 틸 (일관 통일)
+  tealDark: '#0F766E',
+  tealSoft: '#E6F7F4',
+  tealBorder: '#BCEAE1',
+  ink: '#0F172A', // 최상위 제목 (명도 대비 강화)
+  ink2: '#1E293B',
+  ink3: '#334155',
+  ink4: '#475569',
+  muted: '#64748B', // 보조 텍스트 WCAG AA 명도 대비 충족
+  subtle: '#94A3B8', // 플레이스홀더 · 비활성 아이콘용
+  faint: '#CBD5E1',
+  line: '#E2E8F0',
+  lineSoft: '#EEF2F6',
+  field: '#F8FAFC',
+  white: '#FFFFFF',
+  kakao: '#FEE500',
+  error: '#DC2626',
+  errorSoft: '#FEF2F2',
+  amber: '#D97706',
+  amberSoft: '#FFFBEB',
+  blue: '#2563EB',
+  blueSoft: '#EFF6FF',
+  navy: '#0F172A',
 
   // 응급수첩 (E-01-1 붉은색 계열)
-  sosBg: '#fef2f2',
-  sosHeader: '#b91c1c',
-  sosBorder: '#fecaca',
-  sosRed: '#dc2626',
-  sosDeep: '#991b1b',
-  sosText: '#450a0a',
-  sosDisabled: '#e7c3c3',
+  sosBg: '#FEF2F2',
+  sosHeader: '#B91C1C',
+  sosBorder: '#FECACA',
+  sosRed: '#DC2626',
+  sosDeep: '#991B1B',
+  sosText: '#450A0A',
+  sosDisabled: '#E7C3C3',
 };
 
-// 접근성: 본문 16pt 이상, 터치 영역 48dp 이상 (PRD 6)
+// 공통 소프트 그림자 (Surface Elevation)
+export const shadows = {
+  card: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  cardMd: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  cta: {
+    shadowColor: '#0F766E',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  pill: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.07,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+} as const;
+
+// 접근성: 본문 16pt 이상, 터치 영역 48dp 이상, 전 탭 20px 여백 통일
 export const sizes = {
-  frameWidth: 402,
-  gutter: 30,
+  frameWidth: 420,
+  gutter: 20,
   touch: 48,
-  inputHeight: 54,
+  inputHeight: 52,
   radius: 14,
+  cardRadius: 20,
 };
 
 export const Colors = {

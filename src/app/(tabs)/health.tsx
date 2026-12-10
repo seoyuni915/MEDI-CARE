@@ -20,8 +20,8 @@ import type {
   WidgetConfig,
   WidgetId,
 } from '../../../types/database';
-import { Screen } from '@/components/ui';
-import { colors } from '@/constants/theme';
+import { AppTabHeader, Screen, SegmentedControl } from '@/components/ui';
+import { colors, shadows, sizes } from '@/constants/theme';
 import { ApiError, NetworkError, request } from '@/lib/api';
 import { confirmDialog, notify } from '@/lib/format';
 import {
@@ -547,81 +547,27 @@ export default function HealthScreen() {
   };
 
   return (
-    <Screen background="#FFFFFF">
+    <Screen background={colors.canvas}>
       <StatusBar barStyle="dark-content" />
 
-      {/* 상단 고정 헤더 */}
-      <View style={styles.header}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>
-            {segment === 'manage' ? '건강관리' : '건강리포트'}
-          </Text>
-          <Text style={styles.headerSub}>
-            {segment === 'manage'
-              ? '오늘 먹은 칼로리와 맞춤 건강 수치를 관리해요'
-              : '인바디 형식의 체성분·대사 종합 분석 결과예요'}
-          </Text>
-        </View>
+      <AppTabHeader
+        title={segment === 'manage' ? '건강관리' : '건강리포트'}
+        sub={
+          segment === 'manage'
+            ? '오늘 먹은 칼로리와 맞춤 건강 수치를 관리해요'
+            : '인바디 형식의 체성분·대사 종합 분석 결과예요'
+        }
+        points={points}
+      />
 
-        <View style={styles.headerRight}>
-          <TouchableOpacity
-            style={styles.pointPill}
-            activeOpacity={0.8}
-            onPress={() => router.push('/rewards?tab=history')}
-            accessibilityRole="button"
-            accessibilityLabel="보유 포인트 내역 보기"
-          >
-            <Text style={styles.pointPillText}>{points.toLocaleString()}P</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.myButton}
-            activeOpacity={0.8}
-            onPress={() => router.push('/mypage')}
-            accessibilityRole="button"
-            accessibilityLabel="마이페이지"
-          >
-            <Text style={styles.myButtonText}>MY</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* 상단 세그먼트 토글: 건강관리 | 건강리포트 */}
-      <View style={styles.segmentWrap}>
-        <View style={styles.segmentTrack}>
-          <Pressable
-            onPress={() => setSegment('manage')}
-            style={[
-              styles.segmentBtn,
-              segment === 'manage' && styles.segmentBtnActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                segment === 'manage' && styles.segmentTextActive,
-              ]}
-            >
-              건강관리
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setSegment('report')}
-            style={[
-              styles.segmentBtn,
-              segment === 'report' && styles.segmentBtnActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                segment === 'report' && styles.segmentTextActive,
-              ]}
-            >
-              건강리포트
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+      <SegmentedControl
+        value={segment}
+        onChange={setSegment}
+        options={[
+          { key: 'manage', label: '건강관리' },
+          { key: 'report', label: '건강리포트' },
+        ]}
+      />
 
       {error ? (
         <View style={styles.errorBox}>
@@ -950,88 +896,8 @@ export default function HealthScreen() {
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingHorizontal: 22,
-    paddingTop: 18,
-    paddingBottom: 14,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#1E293B',
-    letterSpacing: -0.5,
-    marginBottom: 4,
-  },
-  headerSub: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#94A3B8',
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 2,
-  },
-  pointPill: {
-    backgroundColor: '#E6F6F2',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-  },
-  pointPillText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F766E',
-  },
-  myButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  myButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  segmentWrap: {
-    paddingHorizontal: 22,
-    marginBottom: 16,
-  },
-  segmentTrack: {
-    flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 14,
-    padding: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    height: 40,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentBtnActive: {
-    backgroundColor: '#1E9886',
-  },
-  segmentText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#64748B',
-  },
-  segmentTextActive: {
-    color: '#FFFFFF',
-  },
   errorBox: {
-    marginHorizontal: 22,
+    marginHorizontal: sizes.gutter,
     marginBottom: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1054,14 +920,18 @@ const styles = StyleSheet.create({
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scroll: { flex: 1 },
   scrollContent: {
-    paddingHorizontal: 22,
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 4,
     paddingBottom: 28,
   },
   kcalCard: {
-    backgroundColor: '#E6F7F2',
+    backgroundColor: colors.white,
     borderRadius: 22,
     padding: 20,
-    marginBottom: 24,
+    marginBottom: 22,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    ...shadows.card,
   },
   kcalTopRow: {
     flexDirection: 'row',
@@ -1072,12 +942,13 @@ const styles = StyleSheet.create({
   kcalLabel: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
   },
   kcalTarget: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
+    fontWeight: '700',
+    color: colors.muted,
+    fontVariant: ['tabular-nums'],
   },
   kcalValueRow: {
     flexDirection: 'row',
@@ -1086,20 +957,22 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   kcalBig: {
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.6,
+    color: colors.ink,
+    letterSpacing: -0.8,
+    fontVariant: ['tabular-nums'],
   },
   kcalRest: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#475569',
+    color: colors.ink4,
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     width: '100%',
-    height: 7,
-    backgroundColor: '#CBECE3',
+    height: 8,
+    backgroundColor: '#E2E8F0',
     borderRadius: 4,
     overflow: 'hidden',
     marginBottom: 12,
@@ -1110,55 +983,58 @@ const styles = StyleSheet.create({
   },
   kcalFooter: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#64748B',
+    fontWeight: '600',
+    color: colors.muted,
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: colors.ink,
     marginBottom: 12,
     letterSpacing: -0.3,
   },
   mealRow: {
     flexDirection: 'row',
     gap: 10,
-    marginBottom: 24,
+    marginBottom: 22,
   },
   mealCard: {
     flex: 1,
-    minHeight: 88,
-    backgroundColor: '#F8FAFC',
+    minHeight: 92,
+    backgroundColor: colors.white,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
-    padding: 12,
+    borderColor: colors.lineSoft,
+    padding: 13,
     justifyContent: 'center',
+    ...shadows.card,
   },
   mealTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0F172A',
+    color: colors.ink,
     marginBottom: 4,
   },
   mealKcal: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#14806C',
+    color: colors.tealDark,
     marginBottom: 4,
+    fontVariant: ['tabular-nums'],
   },
   mealMenu: {
     fontSize: 11,
     fontWeight: '500',
-    color: '#94A3B8',
+    color: colors.muted,
   },
   mealEmptyCard: {
     flex: 1,
-    minHeight: 88,
-    backgroundColor: '#EEFBF7',
+    minHeight: 92,
+    backgroundColor: colors.tealSoft,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#CBECE3',
+    borderStyle: 'dashed',
+    borderColor: '#7AD4C3',
     padding: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1166,13 +1042,13 @@ const styles = StyleSheet.create({
   mealEmptyTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
     marginBottom: 4,
   },
   mealEmptySub: {
     fontSize: 11,
-    fontWeight: '500',
-    color: '#64748B',
+    fontWeight: '600',
+    color: colors.muted,
   },
   widgetGrid: {
     flexDirection: 'row',
@@ -1182,37 +1058,39 @@ const styles = StyleSheet.create({
   },
   widgetCard: {
     width: '48%',
-    minHeight: 106,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 18,
+    minHeight: 110,
+    backgroundColor: colors.white,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: colors.lineSoft,
     padding: 16,
     justifyContent: 'space-between',
+    ...shadows.card,
   },
   widgetLabel: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
+    fontWeight: '700',
+    color: colors.muted,
     marginBottom: 6,
   },
   widgetValue: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.4,
+    color: colors.ink,
+    letterSpacing: -0.5,
     marginBottom: 6,
+    fontVariant: ['tabular-nums'],
   },
   widgetValueSm: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: colors.ink,
     marginBottom: 6,
   },
   widgetStatusTeal: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#14806C',
+    color: colors.tealDark,
   },
   widgetStatusBlue: {
     fontSize: 12,
@@ -1226,11 +1104,12 @@ const styles = StyleSheet.create({
   },
   widgetAddCard: {
     width: '48%',
-    minHeight: 106,
-    backgroundColor: '#EEFBF7',
-    borderRadius: 18,
+    minHeight: 110,
+    backgroundColor: colors.tealSoft,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#CBECE3',
+    borderStyle: 'dashed',
+    borderColor: '#7AD4C3',
     padding: 16,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1238,52 +1117,55 @@ const styles = StyleSheet.create({
   widgetAddTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F766E',
-    marginBottom: 6,
+    color: colors.tealDark,
+    marginBottom: 5,
   },
   widgetAddSub: {
     fontSize: 11,
-    fontWeight: '500',
-    color: '#64748B',
+    fontWeight: '600',
+    color: colors.muted,
   },
   // 프레임 8: 건강리포트
   reportWrap: {
     flex: 1,
   },
   reportListContent: {
-    paddingHorizontal: 22,
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 4,
     paddingBottom: 20,
     gap: 14,
   },
   emptyReportBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.white,
     borderRadius: 20,
     padding: 28,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.lineSoft,
     alignItems: 'center',
-    marginTop: 12,
+    marginTop: 8,
+    ...shadows.card,
   },
   emptyReportTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#1E293B',
+    color: colors.ink,
     marginBottom: 6,
   },
   emptyReportSub: {
     fontSize: 13,
-    color: '#64748B',
+    color: colors.muted,
     textAlign: 'center',
     lineHeight: 20,
   },
   reportCard: {
-    backgroundColor: '#1E293B',
-    borderRadius: 20,
+    backgroundColor: colors.navy,
+    borderRadius: 22,
     paddingVertical: 20,
     paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    ...shadows.cardMd,
   },
   reportCardLeft: {
     flex: 1,
@@ -1293,18 +1175,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     color: '#94A3B8',
-    letterSpacing: 0.3,
+    letterSpacing: 0.4,
     marginBottom: 6,
   },
   reportCardTitle: {
     fontSize: 19,
     fontWeight: '800',
     color: '#FFFFFF',
+    letterSpacing: -0.3,
     marginBottom: 6,
   },
   reportCardDelta: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
     color: '#34D399',
   },
   reportScoreBox: {
@@ -1312,10 +1195,11 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
   },
   reportScoreNum: {
-    fontSize: 32,
+    fontSize: 34,
     fontWeight: '800',
     color: '#34D399',
-    letterSpacing: -0.6,
+    letterSpacing: -0.8,
+    fontVariant: ['tabular-nums'],
   },
   reportScoreUnit: {
     fontSize: 14,
@@ -1323,22 +1207,24 @@ const styles = StyleSheet.create({
     color: '#E2E8F0',
   },
   reportCtaWrap: {
-    paddingHorizontal: 22,
+    paddingHorizontal: sizes.gutter,
     paddingTop: 10,
-    paddingBottom: 16,
-    backgroundColor: '#FFFFFF',
+    paddingBottom: 14,
+    backgroundColor: colors.canvas,
   },
   reportCtaBtn: {
     height: 54,
-    borderRadius: 16,
-    backgroundColor: '#1E9886',
+    borderRadius: 15,
+    backgroundColor: colors.teal,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadows.cta,
   },
   reportCtaText: {
     fontSize: 15,
     fontWeight: '800',
     color: '#FFFFFF',
+    letterSpacing: -0.2,
   },
   promptRoot: {
     flex: 1,
@@ -1426,18 +1312,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   bodyHintBanner: {
-    marginHorizontal: 22,
+    marginHorizontal: sizes.gutter,
     marginBottom: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.tealBorder,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    ...shadows.pill,
   },
   bodyHintText: {
     flex: 1,

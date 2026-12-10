@@ -1,21 +1,21 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { colors } from '@/constants/theme';
+import { colors, shadows } from '@/constants/theme';
 import type { CalendarCell } from './schedule';
 import { WEEKDAY_LABELS, todayKey } from './schedule';
 import type { DayDot } from './types';
 
 export const medColors = {
-  orange: '#d97706',
-  cardBg: colors.field,
-  cardLine: '#edf2f7',
-  chipMint: '#e4f6f2',
-  myBg: '#eef1f6',
-  tabBg: '#f1f5f9',
+  orange: '#D97706',
+  cardBg: colors.white,
+  cardLine: colors.lineSoft,
+  chipMint: colors.tealSoft,
+  myBg: '#EEF1F6',
+  tabBg: '#E8EEF3',
   dotMissed: colors.error,
   dotTaken: colors.teal,
-  ringTrack: '#e5e7eb',
+  ringTrack: '#E2E8F0',
 };
 
 const PILL_ICON_SVG =
@@ -121,25 +121,33 @@ export function MonthCalendar({
             onPress={onPrev}
             accessibilityRole="button"
             accessibilityLabel="이전 달"
-            hitSlop={8}
+            hitSlop={6}
+            style={({ pressed }) => [s.navCircleBtn, pressed && { opacity: 0.7 }]}
           >
-            <Text style={s.calNavText}>이전</Text>
+            <Text style={s.navArrow}>‹</Text>
           </Pressable>
-          <Text style={s.calNavText}> · </Text>
           <Pressable
             onPress={onNext}
             accessibilityRole="button"
             accessibilityLabel="다음 달"
-            hitSlop={8}
+            hitSlop={6}
+            style={({ pressed }) => [s.navCircleBtn, pressed && { opacity: 0.7 }]}
           >
-            <Text style={s.calNavText}>다음</Text>
+            <Text style={s.navArrow}>›</Text>
           </Pressable>
         </View>
       </View>
 
       <View style={s.week}>
-        {WEEKDAY_LABELS.map((w) => (
-          <Text key={w} style={s.weekText}>
+        {WEEKDAY_LABELS.map((w, idx) => (
+          <Text
+            key={w}
+            style={[
+              s.weekText,
+              idx === 0 && { color: '#EF4444' },
+              idx === 6 && { color: '#3B82F6' },
+            ]}
+          >
             {w}
           </Text>
         ))}
@@ -197,18 +205,39 @@ export function MonthCalendar({
           );
         })}
       </View>
+
+      <View style={s.legendRow}>
+        <View style={s.legendItem}>
+          <View style={[s.legendDot, { backgroundColor: medColors.dotTaken }]} />
+          <Text style={s.legendText}>복용 완료</Text>
+        </View>
+        <View style={s.legendItem}>
+          <View
+            style={[
+              s.legendDot,
+              { backgroundColor: medColors.dotTaken, opacity: 0.4 },
+            ]}
+          />
+          <Text style={s.legendText}>일부 복용</Text>
+        </View>
+        <View style={s.legendItem}>
+          <View style={[s.legendDot, { backgroundColor: medColors.dotMissed }]} />
+          <Text style={s.legendText}>미복용</Text>
+        </View>
+      </View>
     </View>
   );
 }
 
 export const medStyles = StyleSheet.create({
   card: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: medColors.cardLine,
     backgroundColor: medColors.cardBg,
+    ...shadows.card,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.ink },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.ink, letterSpacing: -0.3 },
   sectionSub: { marginTop: 4, fontSize: 13, color: colors.muted },
 });
 
@@ -216,8 +245,8 @@ const s = StyleSheet.create({
   pillIcon: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.white,
+    borderRadius: 14,
+    backgroundColor: colors.tealSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -226,39 +255,50 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ringText: { fontWeight: '800', color: '#1E9886' },
+  ringText: { fontWeight: '800', color: colors.tealDark, fontVariant: ['tabular-nums'] },
   cal: {
     padding: 16,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: medColors.cardLine,
-    backgroundColor: medColors.cardBg,
+    borderColor: colors.lineSoft,
+    backgroundColor: colors.white,
+    ...shadows.card,
   },
   calHead: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  calTitle: { fontSize: 17, fontWeight: '800', color: colors.ink },
-  calNav: { flexDirection: 'row', alignItems: 'center' },
-  calNavText: { fontSize: 14, fontWeight: '600', color: colors.muted },
-  todayChip: {
-    marginRight: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 10,
-    backgroundColor: '#E6F7F2',
+  calTitle: { fontSize: 17, fontWeight: '800', color: colors.ink, letterSpacing: -0.3 },
+  calNav: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  navCircleBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.canvas,
     borderWidth: 1,
-    borderColor: '#99E2D0',
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navArrow: { fontSize: 18, fontWeight: '700', color: colors.ink3, lineHeight: 20 },
+  todayChip: {
+    marginRight: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: colors.tealSoft,
+    borderWidth: 1,
+    borderColor: colors.tealBorder,
   },
   todayChipText: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
-  week: { flexDirection: 'row', marginBottom: 4 },
+  week: { flexDirection: 'row', marginBottom: 6 },
   weekText: {
     width: `${100 / 7}%`,
     textAlign: 'center',
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
     color: colors.muted,
   },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
@@ -276,20 +316,38 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   dayToday: {
-    borderWidth: 2,
-    borderColor: '#1E9886',
-    backgroundColor: '#E6F7F2',
+    borderWidth: 1.5,
+    borderColor: colors.teal,
+    backgroundColor: colors.tealSoft,
   },
-  daySelected: { backgroundColor: '#1E9886' },
-  dayText: { fontSize: 14, fontWeight: '600', color: colors.ink2 },
+  daySelected: { backgroundColor: colors.teal },
+  dayText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.ink2,
+    fontVariant: ['tabular-nums'],
+  },
   dayOut: { color: colors.faint },
-  dayTextToday: { color: '#0F766E', fontWeight: '800' },
+  dayTextToday: { color: colors.tealDark, fontWeight: '800' },
   dayTextSelected: { color: colors.white, fontWeight: '800' },
   todayLabel: {
     marginTop: 1,
     fontSize: 10,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
   },
   dot: { width: 6, height: 6, borderRadius: 3, marginTop: 2 },
+  legendRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.lineSoft,
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 7, height: 7, borderRadius: 3.5 },
+  legendText: { fontSize: 11, fontWeight: '600', color: colors.muted },
 });

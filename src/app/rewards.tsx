@@ -12,7 +12,7 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import type { RewardCoupon, RewardLog } from '../../types/database';
 import { BackHeader, Screen } from '@/components/ui';
-import { colors, sizes } from '@/constants/theme';
+import { colors, shadows, sizes } from '@/constants/theme';
 import { ApiError, NetworkError } from '@/lib/api';
 import {
   fetchRewardSummary,
@@ -249,7 +249,7 @@ export default function RewardsScreen() {
   };
 
   return (
-    <Screen background="#F8FAFC">
+    <Screen background={colors.canvas}>
       <BackHeader
         title="리워드 스토어 · 포인트 지갑"
         sub="건강 관리로 모은 포인트로 선물을 교환하세요"
@@ -891,31 +891,32 @@ export default function RewardsScreen() {
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingHorizontal: 22,
-    paddingTop: 8,
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 6,
     paddingBottom: 40,
   },
   walletCard: {
-    backgroundColor: '#EAF2FD',
+    backgroundColor: colors.white,
     borderRadius: 22,
     padding: 20,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#D6E6FB',
+    borderColor: colors.lineSoft,
+    ...shadows.card,
   },
   walletHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   walletLabel: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
-    color: '#1E3A8A',
+    color: colors.muted,
   },
   walletCouponBadge: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#EFF6FF',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
@@ -937,9 +938,9 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   todayEarnedPill: {
-    backgroundColor: '#E6F7F2',
+    backgroundColor: colors.tealSoft,
     borderWidth: 1,
-    borderColor: '#99E2D0',
+    borderColor: colors.tealBorder,
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 14,
@@ -947,13 +948,15 @@ const styles = StyleSheet.create({
   todayEarnedText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
+    fontVariant: ['tabular-nums'],
   },
   walletPoints: {
     fontSize: 34,
     fontWeight: '900',
-    color: '#0F172A',
-    letterSpacing: -0.8,
+    color: colors.ink,
+    letterSpacing: -0.9,
+    fontVariant: ['tabular-nums'],
   },
   walletUnit: {
     fontSize: 20,
@@ -1073,10 +1076,11 @@ const styles = StyleSheet.create({
   },
   itemCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    borderRadius: 20,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.lineSoft,
+    ...shadows.card,
   },
   itemTopRow: {
     flexDirection: 'row',

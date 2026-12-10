@@ -8,13 +8,12 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Image } from 'expo-image';
-import { Screen } from '@/components/ui';
-import { colors } from '@/constants/theme';
+import { AppTabHeader, Screen, SegmentedControl } from '@/components/ui';
+import { colors, shadows, sizes } from '@/constants/theme';
 import { ApiError } from '@/lib/api';
 import {
   deleteMedication,
@@ -580,87 +579,27 @@ export default function MedicationTabScreen() {
   );
 
   return (
-    <Screen background="#FFFFFF">
+    <Screen background={colors.canvas}>
       <StatusBar barStyle="dark-content" />
 
-      {/* 상단 헤더 (건강 탭과 동일 구조) */}
-      <View style={styles.header}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>
-            {segment === 'calendar' ? '복약 캘린더' : '약 정보 · 부작용'}
-          </Text>
-          <Text style={styles.headerSub}>
-            {segment === 'calendar'
-              ? '복약 일정을 확인하고 먹을 약을 등록·인증해요'
-              : '복용 중인 약을 관리하고 부작용을 확인해요'}
-          </Text>
-        </View>
+      <AppTabHeader
+        title={segment === 'calendar' ? '복약 캘린더' : '약 정보 · 부작용'}
+        sub={
+          segment === 'calendar'
+            ? '복약 일정을 확인하고 먹을 약을 등록·인증해요'
+            : '복용 중인 약을 관리하고 부작용을 확인해요'
+        }
+        points={points}
+      />
 
-        <View style={styles.headerRight}>
-          <TouchableOpacity
-            style={styles.pointPill}
-            activeOpacity={0.8}
-            onPress={() => router.push('/rewards?tab=history')}
-            accessibilityRole="button"
-            accessibilityLabel="보유 포인트 내역 보기"
-          >
-            <Text style={styles.pointPillText}>
-              {points.toLocaleString()}P
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.myButton}
-            activeOpacity={0.8}
-            onPress={() => router.push('/mypage')}
-            accessibilityRole="button"
-            accessibilityLabel="마이페이지"
-          >
-            <Text style={styles.myButtonText}>MY</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* 상단 세그먼트 토글 (건강 탭과 동일 스타일) */}
-      <View style={styles.segmentWrap}>
-        <View style={styles.segmentTrack} accessibilityRole="tablist">
-          <Pressable
-            onPress={() => setSegment('calendar')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: segment === 'calendar' }}
-            style={[
-              styles.segmentBtn,
-              segment === 'calendar' && styles.segmentBtnActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                segment === 'calendar' && styles.segmentTextActive,
-              ]}
-            >
-              복약 캘린더
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setSegment('info')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: segment === 'info' }}
-            style={[
-              styles.segmentBtn,
-              segment === 'info' && styles.segmentBtnActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                segment === 'info' && styles.segmentTextActive,
-              ]}
-            >
-              약 정보 · 부작용
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+      <SegmentedControl
+        value={segment}
+        onChange={setSegment}
+        options={[
+          { key: 'calendar', label: '복약 캘린더' },
+          { key: 'info', label: '약 정보 · 부작용' },
+        ]}
+      />
 
       {error ? (
         <View style={styles.errorBox}>
@@ -1723,8 +1662,22 @@ function GroupedDoseCard({
         ? colors.error
         : colors.muted;
 
+  const accentColor = allTaken
+    ? '#059669'
+    : hasNow
+      ? colors.teal
+      : missedCount > 0
+        ? colors.error
+        : '#CBD5E1';
+
   return (
-    <View style={[styles.doseCard, hasNow && styles.doseCardNow]}>
+    <View
+      style={[
+        styles.doseCard,
+        { borderLeftWidth: 4, borderLeftColor: accentColor },
+        hasNow && styles.doseCardNow,
+      ]}
+    >
       <View style={styles.doseTopRow}>
         <Text
           style={[
@@ -1891,8 +1844,23 @@ function DoseCard({
           ? colors.error
           : colors.muted;
 
+  const accentColor =
+    status === 'taken'
+      ? '#059669'
+      : status === 'now'
+        ? colors.teal
+        : status === 'missed'
+          ? colors.error
+          : '#CBD5E1';
+
   return (
-    <View style={[styles.doseCard, isNow && styles.doseCardNow]}>
+    <View
+      style={[
+        styles.doseCard,
+        { borderLeftWidth: 4, borderLeftColor: accentColor },
+        isNow && styles.doseCardNow,
+      ]}
+    >
       <View style={styles.doseTopRow}>
         <Text
           style={[
@@ -1973,88 +1941,8 @@ function DoseCard({
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingHorizontal: 22,
-    paddingTop: 18,
-    paddingBottom: 14,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#1E293B',
-    letterSpacing: -0.5,
-    marginBottom: 4,
-  },
-  headerSub: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#94A3B8',
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 2,
-  },
-  pointPill: {
-    backgroundColor: '#E6F6F2',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-  },
-  pointPillText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F766E',
-  },
-  myButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  myButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  segmentWrap: {
-    paddingHorizontal: 22,
-    marginBottom: 16,
-  },
-  segmentTrack: {
-    flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 14,
-    padding: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    height: 40,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentBtnActive: {
-    backgroundColor: '#1E9886',
-  },
-  segmentText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#64748B',
-  },
-  segmentTextActive: {
-    color: '#FFFFFF',
-  },
   errorBox: {
-    marginHorizontal: 22,
+    marginHorizontal: sizes.gutter,
     marginBottom: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -2077,7 +1965,8 @@ const styles = StyleSheet.create({
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scroll: { flex: 1 },
   scrollContent: {
-    paddingHorizontal: 22,
+    paddingHorizontal: sizes.gutter,
+    paddingTop: 4,
     paddingBottom: 32,
   },
   adherenceCard: { marginTop: 16, padding: 20, alignItems: 'center' },
@@ -2089,15 +1978,21 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     gap: 8,
   },
-  dayCount: { fontSize: 13, fontWeight: '700', color: '#1E9886' },
+  dayCount: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.tealDark,
+    fontVariant: ['tabular-nums'],
+  },
   batchArCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     padding: 15,
     borderRadius: 18,
-    backgroundColor: '#0F766E',
+    backgroundColor: colors.tealDark,
     marginBottom: 12,
+    ...shadows.cta,
   },
   batchArOverline: {
     fontSize: 11,
@@ -2125,27 +2020,29 @@ const styles = StyleSheet.create({
   batchArPillText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0F766E',
+    color: colors.tealDark,
   },
   emptyDayBox: {
-    padding: 20,
-    borderRadius: 16,
-    backgroundColor: '#F8FAFC',
+    padding: 22,
+    borderRadius: 18,
+    backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.lineSoft,
     alignItems: 'center',
     marginBottom: 12,
+    ...shadows.card,
   },
-  emptyDayText: { fontSize: 13, color: '#64748B', fontWeight: '600' },
+  emptyDayText: { fontSize: 13, color: colors.muted, fontWeight: '600' },
   doseCard: {
-    marginBottom: 10,
+    marginBottom: 12,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: medColors.cardLine,
-    backgroundColor: medColors.cardBg,
+    borderColor: colors.lineSoft,
+    backgroundColor: colors.white,
     gap: 10,
+    ...shadows.card,
   },
   doseTopRow: {
     flexDirection: 'row',
@@ -2359,54 +2256,61 @@ const styles = StyleSheet.create({
   suggestMeta: { marginTop: 1, fontSize: 11, color: '#64748B' },
   suggestPick: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
   doseCardNow: {
-    borderWidth: 1.5,
-    borderColor: '#1E9886',
-    backgroundColor: '#E9F8F4',
+    borderColor: colors.tealBorder,
+    backgroundColor: '#F2FBF9',
   },
-  doseTime: { width: 48, fontSize: 14, fontWeight: '700', color: colors.muted },
-  doseName: { fontSize: 15, fontWeight: '800', color: colors.ink },
+  doseTime: {
+    width: 50,
+    fontSize: 15,
+    fontWeight: '800',
+    color: colors.ink3,
+    fontVariant: ['tabular-nums'],
+  },
+  doseName: { fontSize: 15, fontWeight: '800', color: colors.ink, letterSpacing: -0.2 },
   doseStatus: { marginTop: 3, fontSize: 12, fontWeight: '700' },
   arBtn: {
     minHeight: 40,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#1E9886',
+    backgroundColor: colors.teal,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadows.cta,
   },
   arBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
   tagBtn: {
-    minHeight: 36,
-    paddingHorizontal: 12,
+    minHeight: 34,
+    paddingHorizontal: 11,
     borderRadius: 10,
+    backgroundColor: colors.canvas,
     borderWidth: 1,
     borderColor: colors.line,
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tagBtnText: { fontSize: 12, fontWeight: '700', color: colors.ink2 },
+  tagBtnText: { fontSize: 12, fontWeight: '700', color: colors.ink3 },
   addCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    minHeight: 64,
+    minHeight: 62,
     paddingHorizontal: 18,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#CBECE3',
-    backgroundColor: '#EEFBF7',
+    borderStyle: 'dashed',
+    borderColor: '#7AD4C3',
+    backgroundColor: colors.tealSoft,
   },
   addIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#CBECE3',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addIconText: { fontSize: 20, fontWeight: '800', color: '#0F766E' },
-  addText: { fontSize: 15, fontWeight: '800', color: '#0F766E' },
+  addIconText: { fontSize: 20, fontWeight: '800', color: colors.tealDark },
+  addText: { fontSize: 15, fontWeight: '800', color: colors.tealDark },
   // 약 정보 탭
   medBlockNext: {
     marginTop: 26,
@@ -2420,7 +2324,10 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 16,
     borderRadius: 20,
-    backgroundColor: '#E9F8F4',
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.lineSoft,
+    ...shadows.card,
   },
   medName: { fontSize: 16, fontWeight: '800', color: colors.ink },
   medSub: { marginTop: 3, fontSize: 12, color: '#475569', lineHeight: 17 },
@@ -2533,12 +2440,13 @@ const styles = StyleSheet.create({
   modalDeleteText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
   // 식약처 실시간 검색 카드
   mfdsSearchCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.white,
     borderRadius: 20,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.lineSoft,
     marginBottom: 20,
+    ...shadows.card,
   },
   mfdsHeadRow: {
     flexDirection: 'row',
