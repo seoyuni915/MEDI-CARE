@@ -41,6 +41,7 @@ import {
 
 interface ReportDetailResponse {
   user_name: string;
+  user_gender?: 'M' | 'F' | null;
   report: InbodyReport;
 }
 
@@ -119,9 +120,10 @@ export default function HealthReportDetailScreen() {
   const hba1c = Number(report?.est_hba1c ?? 6.1);
   const adherence = Number(report?.monthly_adherence ?? 94);
 
-  const wEval = evalWeight(weight, heightCm);
-  const mEval = evalMuscle(muscle, heightCm);
-  const fEval = evalBodyFat(bodyFat, heightCm);
+  const userGender = data?.user_gender ?? null;
+  const wEval = evalWeight(weight, heightCm, userGender);
+  const mEval = evalMuscle(muscle, heightCm, userGender);
+  const fEval = evalBodyFat(bodyFat, heightCm, userGender);
   const bmiEval = evalBmi(bmi);
   const hba1cEval = evalHba1c(hba1c);
   const adhEval = evalAdherence(adherence);

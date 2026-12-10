@@ -20,6 +20,7 @@ import {
   deleteMedication,
   fetchDrugInfo,
   fetchMe,
+  fetchMedicationMemos,
   fetchMedications,
   fetchMonthLogs,
   searchDrugs,
@@ -55,6 +56,7 @@ import type {
   DrugInfo,
   DrugSuggestion,
   MedicationItem,
+  MedicationMemoItem,
   ScheduleItem,
 } from '@/features/medication/types';
 
@@ -88,10 +90,6 @@ const summarizeDrugText = (text: string, maxLen = 85) => {
   return `${candidate.slice(0, maxLen).trim()}…`;
 };
 
-const maskTimeInput = (text: string) => {
-  const d = text.replace(/\D/g, '').slice(0, 4);
-  return d.length <= 2 ? d : `${d.slice(0, 2)}:${d.slice(2)}`;
-};
 const maskDateInput = (text: string) => {
   const d = text.replace(/\D/g, '').slice(0, 8);
   if (d.length <= 4) return d;
@@ -124,6 +122,7 @@ export default function MedicationTabScreen() {
 
   const [meds, setMeds] = useState<MedicationItem[]>([]);
   const [logs, setLogs] = useState<DoseLog[]>([]);
+  const [memos, setMemos] = useState<MedicationMemoItem[]>([]);
   const [drugInfos, setDrugInfos] = useState<Record<number, DrugInfo | null>>({});
   const [points, setPoints] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -145,6 +144,39 @@ export default function MedicationTabScreen() {
   const [editError, setEditError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [editTimePickerOpen, setEditTimePickerOpen] = useState(false);
+  const [editSuggestions, setEditSuggestions] = useState<DrugSuggestion[]>([]);
+  const [editSuggestLoading, setEditSuggestLoading] = useState(false);
+  const [editSuggestOpen, setEditSuggestOpen] = useState(false);
+  const editSuggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editSuggestSeqRef = useRef(0);
+
+  const triggerEditSuggest = (text: string) => {
+    const q = text.trim();
+    if (editSuggestTimerRef.current) clearTimeout(editSuggestTimerRef.current);
+    if (q.length < 1) {
+      setEditSuggestions([]);
+      setEditSuggestOpen(false);
+      setEditSuggestLoading(false);
+      return;
+    }
+    setEditSuggestOpen(true);
+    setEditSuggestLoading(true);
+    const seq = ++editSuggestSeqRef.current;
+    editSuggestTimerRef.current = setTimeout(async () => {
+      try {
+        const items = await suggestDrugs(q);
+        if (editSuggestSeqRef.current !== seq) return;
+        setEditSuggestions(items ?? []);
+      } catch {
+        if (editSuggestSeqRef.current !== seq) return;
+        setEditSuggestions([]);
+      } finally {
+        if (editSuggestSeqRef.current === seq) {
+          setEditSuggestLoading(false);
+        }
+      }
+    }, 240);
+  };
 
   // 복약 캘린더 묶음 카드 상세보기 펼침 상태 (key = HH:MM)
   const [expandedSlotTimes, setExpandedSlotTimes] = useState<Record<string, boolean>>({});
@@ -195,6 +227,7 @@ export default function MedicationTabScreen() {
   useEffect(() => {
     return () => {
       if (searchSuggestTimerRef.current) clearTimeout(searchSuggestTimerRef.current);
+      if (editSuggestTimerRef.current) clearTimeout(editSuggestTimerRef.current);
     };
   }, []);
 
@@ -233,16 +266,18 @@ export default function MedicationTabScreen() {
   const load = useCallback(async () => {
     setError('');
     try {
-      const [me, medList, monthLogs] = await Promise.all([
+      const [me, medList, monthLogs, memoList] = await Promise.all([
         fetchMe(),
         fetchMedications(),
         fetchMonthLogs(toMonthKey(year, month)),
+        fetchMedicationMemos().catch(() => []),
       ]);
       const safeMeds = medList ?? [];
       const safeLogs = monthLogs ?? [];
       setPoints(me.points ?? 0);
       setMeds(safeMeds);
       setLogs(safeLogs);
+      setMemos(memoList ?? []);
 
       const today = todayKey();
       const takenTodayIds = new Set(
@@ -301,6 +336,12 @@ export default function MedicationTabScreen() {
     () => schedule.filter((it) => it.status === 'now'),
     [schedule],
   );
+  // 같은 시간대의 2개 이상 약은 이미 GroupedDoseCard 안에 일괄 AR 인증이 있으므로,
+  // 상단 일괄 인증 배너는 '서로 다른 복용 시간대'의 복용 가능 약이 겹칠 때만 표시
+  const nowTimeSlotCount = useMemo(
+    () => new Set(nowScheduleItems.map((it) => formatDoseTime(it.medication.dose_time))).size,
+    [nowScheduleItems],
+  );
 
   // 같은 복용시간(HH:MM) 묶음 그룹 (2개 이상이면 '아침약/점심약/저녁약' 묶음 카드 + 상세보기)
   const scheduleGroups = useMemo(() => {
@@ -331,6 +372,7 @@ export default function MedicationTabScreen() {
         endDate: string | null;
         lastLogId: number | null;
         lastDosedAt: string | null;
+        lastMemo: string | null;
         primaryId: number;
       }
     >();
@@ -349,6 +391,7 @@ export default function MedicationTabScreen() {
           endDate: m.end_date ?? null,
           lastLogId: m.last_log_id ?? null,
           lastDosedAt: m.last_dosed_at ?? null,
+          lastMemo: m.last_memo ?? null,
           primaryId: m.medication_id,
         });
       } else {
@@ -367,6 +410,7 @@ export default function MedicationTabScreen() {
         ) {
           existing.lastLogId = m.last_log_id;
           existing.lastDosedAt = m.last_dosed_at ?? null;
+          existing.lastMemo = m.last_memo ?? null;
         }
       }
     }
@@ -395,6 +439,8 @@ export default function MedicationTabScreen() {
     setEditStartDate(med.start_date ? med.start_date.slice(0, 10) : todayKey());
     setEditDays(String(diffDaysInclusive(med.start_date, med.end_date)));
     setEditError('');
+    setEditSuggestions([]);
+    setEditSuggestOpen(false);
   };
 
   const handleSaveEdit = async () => {
@@ -634,7 +680,7 @@ export default function MedicationTabScreen() {
                 </Text>
               </View>
 
-              {nowScheduleItems.length >= 2 ? (
+              {nowScheduleItems.length >= 2 && nowTimeSlotCount >= 2 ? (
                 <Pressable
                   onPress={() =>
                     router.push({
@@ -1145,6 +1191,52 @@ export default function MedicationTabScreen() {
                           ))}
                         </View>
 
+                        {/* 내가 기록한 부작용 · 불편 증상 메모 내역 (#10) */}
+                        {(() => {
+                          const drugMemos = memos.filter(
+                            (mm) => mm.drug_name.trim() === group.key,
+                          );
+                          if (drugMemos.length === 0) return null;
+                          return (
+                            <View style={styles.memoHistoryBox}>
+                              <Text style={styles.memoHistoryTitle}>
+                                📝 기록한 부작용 · 증상 메모 ({drugMemos.length}건)
+                              </Text>
+                              {drugMemos.map((mm) => (
+                                <Pressable
+                                  key={mm.med_log_id}
+                                  onPress={() =>
+                                    router.push({
+                                      pathname: '/medication-memo',
+                                      params: {
+                                        logId: String(mm.med_log_id),
+                                        name: mm.drug_name,
+                                        at: mm.dosed_at,
+                                        memo: mm.discomfort_memo,
+                                      },
+                                    })
+                                  }
+                                  accessibilityRole="button"
+                                  style={({ pressed }) => [
+                                    styles.memoHistoryItem,
+                                    pressed && { opacity: 0.8 },
+                                  ]}
+                                >
+                                  <View style={styles.memoHistoryHead}>
+                                    <Text style={styles.memoHistoryDate}>
+                                      {mm.dosed_at.slice(0, 16)} 복용
+                                    </Text>
+                                    <Text style={styles.memoHistoryEdit}>수정 ›</Text>
+                                  </View>
+                                  <Text style={styles.memoHistoryBody}>
+                                    {mm.discomfort_memo}
+                                  </Text>
+                                </Pressable>
+                              ))}
+                            </View>
+                          );
+                        })()}
+
                         {/* 부작용 · 불편 증상 메모 (M-04) */}
                         <Pressable
                           onPress={() => {
@@ -1155,6 +1247,7 @@ export default function MedicationTabScreen() {
                                 logId: String(group.lastLogId),
                                 name: group.drugName,
                                 at: group.lastDosedAt ?? '',
+                                memo: group.lastMemo ?? '',
                               },
                             });
                           }}
@@ -1168,7 +1261,9 @@ export default function MedicationTabScreen() {
                           ]}
                         >
                           <Text style={styles.memoTitle}>
-                            내 부작용 · 불편 증상 기록하기
+                            {group.lastMemo
+                              ? '최근 복약 부작용 · 증상 메모 수정하기'
+                              : '내 부작용 · 불편 증상 기록하기'}
                           </Text>
                           <Text style={styles.memoSub}>
                             {group.lastLogId
@@ -1234,12 +1329,79 @@ export default function MedicationTabScreen() {
             <Text style={styles.editLabel}>약 이름</Text>
             <TextInput
               value={editName}
-              onChangeText={setEditName}
-              placeholder="예: 노바스크정 5mg"
+              onChangeText={(t) => {
+                setEditName(t);
+                triggerEditSuggest(t);
+              }}
+              onFocus={() => {
+                if (editName.trim().length >= 1) {
+                  triggerEditSuggest(editName);
+                }
+              }}
+              placeholder="예: 타이레놀, 노바스크정 5mg"
               placeholderTextColor={colors.muted}
               maxLength={100}
               style={styles.editInput}
             />
+            {editSuggestOpen &&
+            (editSuggestLoading || editSuggestions.length > 0) ? (
+              <View style={styles.suggestBox}>
+                {editSuggestLoading && editSuggestions.length === 0 ? (
+                  <View style={styles.suggestLoadingRow}>
+                    <ActivityIndicator size="small" color={colors.teal} />
+                    <Text style={styles.suggestLoadingText}>
+                      &apos;{editName.trim()}&apos;로 시작하는 약품 찾는 중...
+                    </Text>
+                  </View>
+                ) : (
+                  <ScrollView
+                    nestedScrollEnabled
+                    keyboardShouldPersistTaps="handled"
+                    style={styles.suggestScroll}
+                  >
+                    {editSuggestions.map((item, sIdx) => (
+                      <Pressable
+                        key={`${item.item_name ?? 'es'}-${sIdx}`}
+                        onPress={() => {
+                          setEditName(item.item_name ?? editName);
+                          setEditSuggestOpen(false);
+                          setEditSuggestions([]);
+                        }}
+                        style={({ pressed }) => [
+                          styles.suggestRow,
+                          sIdx > 0 && styles.suggestRowBorder,
+                          pressed && { backgroundColor: '#F1F5F9' },
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        {item.item_image ? (
+                          <Image
+                            source={{ uri: item.item_image }}
+                            style={styles.suggestImg}
+                            contentFit="contain"
+                          />
+                        ) : (
+                          <View style={styles.suggestImgFallback}>
+                            <Text style={{ fontSize: 13 }}>💊</Text>
+                          </View>
+                        )}
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.suggestName} numberOfLines={1}>
+                            {item.item_name}
+                          </Text>
+                          <Text style={styles.suggestMeta} numberOfLines={1}>
+                            {[item.etc_otc, item.entp_name]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
+                        </View>
+                        <Text style={styles.suggestPick}>선택</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+            ) : null}
 
             <View style={styles.editTwoCol}>
               <View style={{ flex: 1 }}>
@@ -2519,5 +2681,47 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     color: colors.tealDark,
+  },
+  memoHistoryBox: {
+    marginTop: 10,
+    backgroundColor: '#FFFBEB',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    padding: 14,
+    gap: 8,
+  },
+  memoHistoryTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  memoHistoryItem: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FEF3C7',
+    padding: 11,
+    gap: 4,
+  },
+  memoHistoryHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  memoHistoryDate: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  memoHistoryEdit: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.tealDark,
+  },
+  memoHistoryBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#1E293B',
   },
 });

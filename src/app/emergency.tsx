@@ -110,6 +110,25 @@ export default function Emergency() {
               <Text style={styles.value}>{show(info.allergy)}</Text>
             </View>
 
+            {/* 현재 복용 중인 약 */}
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>💊 현재 복용 중인 약</Text>
+              {info.current_medications && info.current_medications.length > 0 ? (
+                <View style={styles.medList}>
+                  {info.current_medications.map((m) => (
+                    <View key={m.drug_name} style={styles.medRow}>
+                      <Text style={styles.medName}>{m.drug_name}</Text>
+                      {m.times.length > 0 ? (
+                        <Text style={styles.medTimes}>{m.times.join(' · ')}</Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.value}>등록된 복용 약 없음</Text>
+              )}
+            </View>
+
             {/* 보호자 */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>보호자 비상 연락망</Text>
@@ -202,6 +221,21 @@ const styles = StyleSheet.create({
   bloodBadge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.sosRed },
   bloodText: { fontSize: 18, fontWeight: '700', color: colors.white },
   cardTitle: { marginBottom: 10, fontSize: 19, fontWeight: '700', color: colors.sosDeep },
+  medList: { gap: 8 },
+  medRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FEE2E2',
+  },
+  medName: { flex: 1, fontSize: 17, fontWeight: '700', color: colors.ink },
+  medTimes: { fontSize: 14, fontWeight: '700', color: colors.sosDeep },
   label: { fontSize: 18, fontWeight: '600', color: colors.ink4 },
   value: { marginTop: 2, fontSize: 20, fontWeight: '700', color: colors.ink },
   phone: { marginTop: 6, fontSize: 20, fontWeight: '700', color: colors.sosDeep },

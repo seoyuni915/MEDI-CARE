@@ -155,8 +155,12 @@ function ratioToBarPercent(ratio: number, low: number, high: number): number {
   return Math.round(70 + t * 25); // 70 ~ 95%
 }
 
-export function evalWeight(kg: number, heightCm = 165): BarEval {
-  const std = getStandardWeight(heightCm);
+export function evalWeight(
+  kg: number,
+  heightCm = 165,
+  gender?: 'M' | 'F' | null,
+): BarEval {
+  const std = getStandardWeight(heightCm, gender);
   const ratio = (kg / std) * 100;
   const percent = ratioToBarPercent(ratio, 85, 115);
   if (ratio < 85) return { label: '표준이하', color: '#3B82F6', percent };
@@ -165,8 +169,12 @@ export function evalWeight(kg: number, heightCm = 165): BarEval {
   return { label: '표준이상', color: '#DC2626', percent };
 }
 
-export function evalMuscle(kg: number, heightCm = 165): BarEval {
-  const std = getStandardWeight(heightCm) * 0.4;
+export function evalMuscle(
+  kg: number,
+  heightCm = 165,
+  gender?: 'M' | 'F' | null,
+): BarEval {
+  const std = getStandardWeight(heightCm, gender) * 0.4;
   const ratio = (kg / std) * 100;
   const percent = ratioToBarPercent(ratio, 90, 110);
   if (ratio < 90) return { label: '표준이하', color: '#F59E0B', percent };
@@ -174,8 +182,12 @@ export function evalMuscle(kg: number, heightCm = 165): BarEval {
   return { label: '우수', color: '#14806C', percent };
 }
 
-export function evalBodyFat(kg: number, heightCm = 165): BarEval {
-  const std = getStandardWeight(heightCm) * 0.22;
+export function evalBodyFat(
+  kg: number,
+  heightCm = 165,
+  gender?: 'M' | 'F' | null,
+): BarEval {
+  const std = getStandardWeight(heightCm, gender) * 0.22;
   const ratio = (kg / std) * 100;
   const percent = ratioToBarPercent(ratio, 80, 130);
   if (ratio < 80) return { label: '표준이하', color: '#3B82F6', percent };

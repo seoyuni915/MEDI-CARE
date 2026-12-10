@@ -17,13 +17,14 @@ import { pickImageBase64 } from '@/features/insurance/components';
 import { evalBmi, getStandardWeight } from './constants';
 
 export interface ReportPreviewValues {
-  height_cm: number;
-  weight: number;
-  skeletal_muscle: number;
-  body_fat: number;
-  bmi: number;
-  est_hba1c: number;
-  monthly_adherence: number;
+  gender?: 'M' | 'F' | null;
+  height_cm: number | null;
+  weight: number | null;
+  skeletal_muscle: number | null;
+  body_fat: number | null;
+  bmi: number | null;
+  est_hba1c: number | null;
+  monthly_adherence: number | null;
   cost_points: number;
 }
 
@@ -52,12 +53,12 @@ export default function ReportCreateModal({
   onClose,
   onCreate,
 }: ReportCreateModalProps) {
-  const [heightCm, setHeightCm] = useState('165');
-  const [weight, setWeight] = useState('61.4');
-  const [muscle, setMuscle] = useState('23.8');
-  const [fat, setFat] = useState('18.2');
-  const [hba1c, setHba1c] = useState('5.8');
-  const [adherence, setAdherence] = useState('94');
+  const [heightCm, setHeightCm] = useState('');
+  const [weight, setWeight] = useState('');
+  const [muscle, setMuscle] = useState('');
+  const [fat, setFat] = useState('');
+  const [hba1c, setHba1c] = useState('');
+  const [adherence, setAdherence] = useState('');
   const [error, setError] = useState('');
   const [scanning, setScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState('');
@@ -106,13 +107,18 @@ export default function ReportCreateModal({
 
   useEffect(() => {
     if (visible && preview) {
-      setHeightCm(String(preview.height_cm ?? 165));
-      setWeight(String(preview.weight));
-      setMuscle(String(preview.skeletal_muscle));
-      setFat(String(preview.body_fat));
-      setHba1c(String(preview.est_hba1c));
-      setAdherence(String(preview.monthly_adherence));
+      const toField = (v: number | null | undefined) =>
+        v !== null && v !== undefined && Number.isFinite(Number(v))
+          ? String(v)
+          : '';
+      setHeightCm(toField(preview.height_cm));
+      setWeight(toField(preview.weight));
+      setMuscle(toField(preview.skeletal_muscle));
+      setFat(toField(preview.body_fat));
+      setHba1c(toField(preview.est_hba1c));
+      setAdherence(toField(preview.monthly_adherence));
       setError('');
+      setScanMsg('');
     }
   }, [visible, preview]);
 
@@ -127,7 +133,7 @@ export default function ReportCreateModal({
       ? Number((numWeight / ((numHeight / 100) * (numHeight / 100))).toFixed(1))
       : null;
   const stdWeight = validHeight
-    ? Number(getStandardWeight(numHeight).toFixed(1))
+    ? Number(getStandardWeight(numHeight, preview?.gender).toFixed(1))
     : null;
   const bmiEval = computedBmi ? evalBmi(computedBmi) : null;
 
@@ -148,8 +154,25 @@ export default function ReportCreateModal({
       setError('키는 100~250 cm 사이로 입력해 주세요.');
       return;
     }
-    if (!w || !m || !f || !hb || !Number.isFinite(a)) {
-      setError('모든 건강 지표를 숫자로 입력해 주세요.');
+    if (
+      !weight.trim() ||
+      !muscle.trim() ||
+      !fat.trim() ||
+      !hba1c.trim() ||
+      !adherence.trim() ||
+      !Number.isFinite(w) ||
+      w <= 0 ||
+      !Number.isFinite(m) ||
+      m <= 0 ||
+      !Number.isFinite(f) ||
+      f <= 0 ||
+      !Number.isFinite(hb) ||
+      hb <= 0 ||
+      !Number.isFinite(a) ||
+      a < 0 ||
+      a > 100
+    ) {
+      setError('모든 건강 지표를 올바른 숫자로 입력해 주세요. (순응도 0~100%)');
       return;
     }
     const calcBmi = Number((w / ((h / 100) * (h / 100))).toFixed(1));
@@ -241,6 +264,7 @@ export default function ReportCreateModal({
                   onChangeText={(t) => setHeightCm(t.replace(/[^0-9.]/g, ''))}
                   keyboardType="decimal-pad"
                   placeholder="예: 165"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
@@ -251,6 +275,7 @@ export default function ReportCreateModal({
                   onChangeText={(t) => setWeight(t.replace(/[^0-9.]/g, ''))}
                   keyboardType="decimal-pad"
                   placeholder="예: 61.4"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
@@ -274,6 +299,10 @@ export default function ReportCreateModal({
                   value={muscle}
                   onChangeText={(t) => setMuscle(t.replace(/[^0-9.]/g, ''))}
                   keyboardType="decimal-pad"
+                  placeholder={
+                    stdWeight ? `표준 ${(stdWeight * 0.4).toFixed(1)}` : '예: 23.8'
+                  }
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
@@ -283,6 +312,10 @@ export default function ReportCreateModal({
                   value={fat}
                   onChangeText={(t) => setFat(t.replace(/[^0-9.]/g, ''))}
                   keyboardType="decimal-pad"
+                  placeholder={
+                    stdWeight ? `표준 ${(stdWeight * 0.22).toFixed(1)}` : '예: 18.2'
+                  }
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
@@ -295,6 +328,8 @@ export default function ReportCreateModal({
                   value={hba1c}
                   onChangeText={(t) => setHba1c(t.replace(/[^0-9.]/g, ''))}
                   keyboardType="decimal-pad"
+                  placeholder="예: 5.8"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
@@ -304,6 +339,8 @@ export default function ReportCreateModal({
                   value={adherence}
                   onChangeText={(t) => setAdherence(t.replace(/[^0-9.]/g, ''))}
                   keyboardType="decimal-pad"
+                  placeholder="예: 90"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>

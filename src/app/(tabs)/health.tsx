@@ -756,7 +756,7 @@ export default function HealthScreen() {
               accessibilityLabel="맞춤 위젯 추가"
             >
               <Text style={styles.widgetAddTitle}>+ 맞춤 위젯 추가</Text>
-              <Text style={styles.widgetAddSub}>체중 · 걸음수 · 수면 등</Text>
+              <Text style={styles.widgetAddSub}>체중 · 걸음수 · 컨디션 등</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>

@@ -81,7 +81,7 @@ export function DrugDetailModal({
             {!info ? (
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyText}>
-                  식약처 e약은요 DB에서 이 약과 일치하는 상세 정보를 찾지
+                  식약처 의약품 DB(e약은요 · 제품 허가정보)에서 이 약과 일치하는 상세 정보를 찾지
                   못했어요.{'\n'}약 정보 탭 상단의 검색창에서 다른 이름으로
                   찾아보실 수 있어요.
                 </Text>

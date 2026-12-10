@@ -17,7 +17,11 @@ import {
   PrimaryButton,
   Screen,
 } from '@/components/ui';
-import type { PublicUser } from '../../types/database';
+import type {
+  HealthMetricLog,
+  PublicUser,
+  WidgetConfig,
+} from '../../types/database';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError, request } from '@/lib/api';
 import { manAge } from '@/lib/format';
@@ -41,16 +45,44 @@ export default function HealthProfileScreen() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // 회원가입 시 등록된 성별·생년월일(만 나이)·기존 키를 불러와 맞춤 권장 칼로리 계산에 반영
+  const [hasExistingProfile, setHasExistingProfile] = useState(false);
+
+  // 회원가입 시 등록된 성별·생년월일(만 나이)과 기존 저장 신체정보(키·체중·체성분·목표칼로리) 불러오기
   useEffect(() => {
     let active = true;
-    request<PublicUser>('/api/users/me', { auth: true })
-      .then((me) => {
+    Promise.all([
+      request<PublicUser>('/api/users/me', { auth: true }),
+      request<{
+        height_cm?: number | null;
+        target_kcal?: number;
+        widget_config?: WidgetConfig;
+        metrics?: { WEIGHT?: HealthMetricLog };
+      }>('/api/health/summary', { auth: true }).catch(() => null),
+    ])
+      .then(([me, sum]) => {
         if (!active) return;
         setUserGender(me.gender === 'M' || me.gender === 'F' ? me.gender : null);
         setUserAge(me.birth_date ? manAge(me.birth_date) : null);
-        if (me.height_cm) {
-          setHeightCm((prev) => prev || String(me.height_cm));
+
+        const savedHeight = me.height_cm ?? sum?.height_cm ?? null;
+        const savedWeight = sum?.metrics?.WEIGHT?.value_primary ?? null;
+        const cfg = sum?.widget_config;
+
+        if (savedHeight != null) {
+          setHasExistingProfile(true);
+          setHeightCm((prev) => prev || String(savedHeight));
+          if (cfg?.target_kcal) {
+            setTargetKcal((prev) => prev || String(cfg.target_kcal));
+          }
+        }
+        if (savedWeight != null) {
+          setWeight((prev) => prev || String(Number(savedWeight)));
+        }
+        if (cfg?.baseline_muscle != null) {
+          setMuscle((prev) => prev || String(cfg.baseline_muscle));
+        }
+        if (cfg?.baseline_fat != null) {
+          setFat((prev) => prev || String(cfg.baseline_fat));
         }
       })
       .catch(() => {});
@@ -295,7 +327,11 @@ export default function HealthProfileScreen() {
 
         <View style={styles.cta}>
           <PrimaryButton
-            label="신체 정보 저장하고 시작하기"
+            label={
+              hasExistingProfile
+                ? '신체 정보 수정 저장하기'
+                : '신체 정보 저장하고 시작하기'
+            }
             onPress={handleSubmit}
             disabled={!canSubmit}
             loading={saving}

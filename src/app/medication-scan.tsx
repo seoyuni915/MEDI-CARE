@@ -250,7 +250,7 @@ export default function MedicationScan() {
           {Platform.OS === 'web' ? (
             <View style={styles.permBox}>
               <Text style={styles.permText}>
-                웹 환경에서는 아래 시연용 촬영 버튼으로{'\n'}AR 복약 인증을 바로 테스트할 수 있어요.
+                웹 환경에서는 아래에서 알약·약봉투 사진을 선택해{'\n'}AI 판별을 사용하거나 시연용 샘플로 테스트할 수 있어요.
               </Text>
             </View>
           ) : !permission ? (

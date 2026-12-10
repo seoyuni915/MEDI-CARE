@@ -615,8 +615,9 @@ export default function MedicationAdd() {
       {Platform.OS === 'web' ? (
         <View style={styles.permBox}>
           <Text style={styles.permText}>
-            웹 환경에서는 아래 시연용 버튼으로{'\n'}
-            {step === 'qr' ? 'QR 인식' : '처방전 사진 인식'}을 바로 테스트할 수 있어요.
+            {step === 'qr'
+              ? '웹 환경에서는 아래 시연용 버튼으로\nQR 인식을 바로 테스트할 수 있어요.'
+              : '웹 환경에서는 아래에서 처방전·약봉투 사진을 선택해\nAI 인식을 사용하거나 시연용 샘플로 테스트할 수 있어요.'}
           </Text>
         </View>
       ) : !permission ? (
@@ -1058,14 +1059,14 @@ export default function MedicationAdd() {
               </Pressable>
             </View>
             <Text style={styles.searchModalSub}>
-              식약처 공식 e약은요 DB에서 정확한 약 이름을 선택해 등록하세요.
+              식약처 공식 의약품 DB(e약은요 · 제품 허가정보)에서 정확한 약 이름을 선택해 등록하세요.
             </Text>
 
             <View style={styles.searchInputRow}>
               <Input
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder="약 이름 입력 (예: 타이레놀, 게보린)"
+                placeholder="약 이름 입력 (예: 타이레놀, 노바스크)"
                 returnKeyType="search"
                 onSubmitEditing={() => void runDrugSearch()}
                 style={styles.searchInput}

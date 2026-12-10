@@ -432,7 +432,7 @@ app.get("/api/users/me", requireAuth, async (req, res, next) => {
   }
 });
 
-// 응급수첩 (E-01) — 응급 필드만
+// 응급수첩 (E-01) — 응급 필드 + 현재 복용 중인 처방약 목록
 app.get("/api/users/me/emergency", requireAuth, async (req, res, next) => {
   try {
     const [rows] = await pool.query(
@@ -442,7 +442,34 @@ app.get("/api/users/me/emergency", requireAuth, async (req, res, next) => {
       [req.userId],
     );
     if (rows.length === 0) return fail(res, 401, "사용자를 찾을 수 없습니다.");
-    return ok(res, rows[0]);
+
+    const today = kstToday();
+    const [medRows] = await pool.query(
+      `SELECT drug_name, TIME_FORMAT(dose_time, '%H:%i') AS dose_time
+         FROM medications
+        WHERE user_id = ?
+          AND (end_date IS NULL OR end_date >= ?)
+        ORDER BY dose_time ASC, medication_id ASC`,
+      [req.userId, today],
+    );
+
+    const medMap = new Map();
+    for (const m of medRows) {
+      const key = String(m.drug_name || "").trim();
+      if (!key) continue;
+      const t = String(m.dose_time || "").slice(0, 5);
+      const entry = medMap.get(key);
+      if (!entry) {
+        medMap.set(key, { drug_name: key, times: t ? [t] : [] });
+      } else if (t && !entry.times.includes(t)) {
+        entry.times.push(t);
+      }
+    }
+
+    return ok(res, {
+      ...rows[0],
+      current_medications: Array.from(medMap.values()),
+    });
   } catch (err) {
     return next(err);
   }
@@ -518,10 +545,14 @@ app.put("/api/users/me/profile", requireAuth, async (req, res, next) => {
       params.push(gRel);
     }
 
+    let nextGuardianPhoneProvided = false;
+    let nextGuardianPhoneValue = null;
     if (Object.prototype.hasOwnProperty.call(body, "guardian_phone")) {
+      nextGuardianPhoneProvided = true;
       const rawPhone = String(body.guardian_phone ?? "").trim();
       if (!rawPhone) {
         updates.push("guardian_phone = NULL");
+        nextGuardianPhoneValue = null;
       } else {
         const digits = digitsOnly(rawPhone);
         if (!isPhone(digits)) {
@@ -529,12 +560,34 @@ app.put("/api/users/me/profile", requireAuth, async (req, res, next) => {
         }
         updates.push("guardian_phone = ?");
         params.push(digits);
+        nextGuardianPhoneValue = digits;
       }
     }
 
     if (Object.prototype.hasOwnProperty.call(body, "guardian_alert_yn")) {
+      const wantAlert = Boolean(body.guardian_alert_yn);
+      if (wantAlert) {
+        let effectivePhone = nextGuardianPhoneValue;
+        if (!nextGuardianPhoneProvided) {
+          const [[curUser]] = await pool.query(
+            "SELECT guardian_phone FROM users WHERE user_id = ?",
+            [req.userId],
+          );
+          effectivePhone = curUser?.guardian_phone || null;
+        }
+        if (!effectivePhone) {
+          return fail(
+            res,
+            400,
+            "보호자 연락처를 먼저 입력해야 안심 알림을 켤 수 있어요.",
+          );
+        }
+      }
       updates.push("guardian_alert_yn = ?");
-      params.push(body.guardian_alert_yn ? 1 : 0);
+      params.push(wantAlert ? 1 : 0);
+    } else if (nextGuardianPhoneProvided && !nextGuardianPhoneValue) {
+      // 보호자 연락처를 삭제한 경우 안심 알림도 함께 해제
+      updates.push("guardian_alert_yn = 0");
     }
 
     if (Object.prototype.hasOwnProperty.call(body, "emr_linked")) {
@@ -754,41 +807,6 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
   }
 });
 
-// 하위 호환용 GET /api/home/:userId
-app.get("/api/home/:userId", async (req, res, next) => {
-  try {
-    const userId = req.params.userId;
-    const [users] = await pool.query(
-      `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE user_id = ?`,
-      [userId],
-    );
-    if (users.length === 0)
-      return res.status(404).json({ message: "회원을 찾을 수 없습니다." });
-
-    const [reports] = await pool.query(
-      "SELECT * FROM inbody_reports WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
-      [userId],
-    );
-    const [medications] = await pool.query(
-      "SELECT * FROM medications WHERE user_id = ? ORDER BY dose_time ASC LIMIT 1",
-      [userId],
-    );
-    const [diagnoses] = await pool.query(
-      "SELECT * FROM ai_diagnoses WHERE user_id = ? ORDER BY diagnosed_at DESC LIMIT 1",
-      [userId],
-    );
-
-    return res.json({
-      user: users[0],
-      report: reports[0] || null,
-      medication: medications[0] || null,
-      diagnosis: diagnoses[0] || null,
-    });
-  } catch (err) {
-    return next(err);
-  }
-});
-
 // ───────────────────── 건강 탭 (프레임 6~9) ─────────────────────
 
 const VALID_WIDGET_IDS = [
@@ -809,6 +827,12 @@ const DEFAULT_WIDGET_CONFIG = {
 
 function kstToday() {
   return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function kstNow() {
+  const d = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
 }
 
 function parseWidgetConfig(raw) {
@@ -1099,9 +1123,9 @@ async function awardDailyReward(conn, userId, category, detail, delta, dateStr) 
   if (existing.length > 0) return 0;
 
   await conn.query(
-    `INSERT INTO reward_logs (user_id, earn_detail, category, point_delta)
-     VALUES (?, ?, ?, ?)`,
-    [userId, detail, category, delta],
+    `INSERT INTO reward_logs (user_id, earn_detail, category, point_delta, processed_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [userId, detail, category, delta, kstNow()],
   );
   await conn.query("UPDATE users SET points = points + ? WHERE user_id = ?", [
     delta,
@@ -1142,9 +1166,10 @@ function evaluateMetricStatus(metricType, v1, v2) {
   return "기록 완료";
 }
 
-// 키(cm)·체중(kg) 기반 인바디 표준체중/골격근/체지방 대비 종합 건강 점수 산출 (40~100점)
+// 키(cm)·체중(kg)·성별 기반 인바디 표준체중/골격근/체지방 대비 종합 건강 점수 산출 (40~100점)
 function computeInbodyScore({
   height_cm,
+  gender,
   weight,
   skeletal_muscle,
   body_fat,
@@ -1154,7 +1179,8 @@ function computeInbodyScore({
 }) {
   const hCm = Number(height_cm) >= 100 && Number(height_cm) <= 250 ? Number(height_cm) : 165;
   const hM = hCm / 100;
-  const stdWeight = hM * hM * 21.5; // 인바디 표준체중 (BMI 21.5 기준)
+  const bmiFactor = gender === "M" ? 22 : gender === "F" ? 21 : 21.5;
+  const stdWeight = hM * hM * bmiFactor; // 성별 맞춤 인바디 표준체중
   const stdMuscle = stdWeight * 0.40; // 표준 골격근량 (표준체중의 40%)
   const stdBodyFat = stdWeight * 0.22; // 표준 체지방량 (표준체중의 22%)
 
@@ -1442,9 +1468,9 @@ app.post("/api/health/diets", requireAuth, async (req, res, next) => {
     await conn.beginTransaction();
 
     const [insertRes] = await conn.query(
-      `INSERT INTO diet_logs (user_id, meal_type, menu_summary, intake_kcal, nutrition_info)
-       VALUES (?, ?, ?, ?, ?)`,
-      [userId, mealType, menuSummary, Math.round(intakeKcal), nutritionInfo],
+      `INSERT INTO diet_logs (user_id, meal_type, menu_summary, intake_kcal, nutrition_info, recorded_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [userId, mealType, menuSummary, Math.round(intakeKcal), nutritionInfo, kstNow()],
     );
 
     let earnedPoints = await awardDailyReward(
@@ -1579,6 +1605,7 @@ app.post("/api/health/metrics", requireAuth, async (req, res, next) => {
     await conn.beginTransaction();
 
     let metricId;
+    const nowKst = kstNow();
     if (metricType === "WATER") {
       const [existingWater] = await conn.query(
         `SELECT metric_id FROM health_metric_logs
@@ -1590,25 +1617,25 @@ app.post("/api/health/metrics", requireAuth, async (req, res, next) => {
         metricId = existingWater[0].metric_id;
         await conn.query(
           `UPDATE health_metric_logs
-           SET value_primary = ?, status_label = ?, recorded_at = CURRENT_TIMESTAMP
+           SET value_primary = ?, status_label = ?, recorded_at = ?
            WHERE metric_id = ?`,
-          [v1, statusLabel, metricId],
+          [v1, statusLabel, nowKst, metricId],
         );
       } else {
         const [ins] = await conn.query(
           `INSERT INTO health_metric_logs
-            (user_id, metric_type, value_primary, value_secondary, status_label, memo, recorded_date)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [userId, metricType, v1, v2, statusLabel, memo, dateStr],
+            (user_id, metric_type, value_primary, value_secondary, status_label, memo, recorded_date, recorded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [userId, metricType, v1, v2, statusLabel, memo, dateStr, nowKst],
         );
         metricId = ins.insertId;
       }
     } else {
       const [ins] = await conn.query(
         `INSERT INTO health_metric_logs
-          (user_id, metric_type, value_primary, value_secondary, status_label, memo, recorded_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [userId, metricType, v1, v2, statusLabel, memo, dateStr],
+          (user_id, metric_type, value_primary, value_secondary, status_label, memo, recorded_date, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [userId, metricType, v1, v2, statusLabel, memo, dateStr, nowKst],
       );
       metricId = ins.insertId;
     }
@@ -1779,13 +1806,17 @@ app.put("/api/users/me/body-profile", requireAuth, async (req, res, next) => {
     const nextConfig = {
       ...current,
       target_kcal: finalTargetKcal,
-      ...(skeletalMuscle && Number.isFinite(skeletalMuscle)
-        ? { baseline_muscle: Number(skeletalMuscle.toFixed(1)) }
-        : {}),
-      ...(bodyFat && Number.isFinite(bodyFat)
-        ? { baseline_fat: Number(bodyFat.toFixed(1)) }
-        : {}),
     };
+    if (skeletalMuscle && Number.isFinite(skeletalMuscle)) {
+      nextConfig.baseline_muscle = Number(skeletalMuscle.toFixed(1));
+    } else {
+      delete nextConfig.baseline_muscle;
+    }
+    if (bodyFat && Number.isFinite(bodyFat)) {
+      nextConfig.baseline_fat = Number(bodyFat.toFixed(1));
+    } else {
+      delete nextConfig.baseline_fat;
+    }
 
     await conn.query(
       "UPDATE users SET height_cm = ?, widget_config = ? WHERE user_id = ?",
@@ -1794,9 +1825,9 @@ app.put("/api/users/me/body-profile", requireAuth, async (req, res, next) => {
 
     await conn.query(
       `INSERT INTO health_metric_logs
-        (user_id, metric_type, value_primary, value_secondary, status_label, recorded_date)
-       VALUES (?, 'WEIGHT', ?, ?, ?, ?)`,
-      [userId, Number(weight.toFixed(1)), bmi, statusLabel, dateStr],
+        (user_id, metric_type, value_primary, value_secondary, status_label, recorded_date, recorded_at)
+       VALUES (?, 'WEIGHT', ?, ?, ?, ?, ?)`,
+      [userId, Number(weight.toFixed(1)), bmi, statusLabel, dateStr, kstNow()],
     );
 
     await conn.commit();
@@ -1856,16 +1887,17 @@ app.get("/api/health/reports", requireAuth, async (req, res, next) => {
   }
 });
 
-// 프레임 8 -> 생성 모달: 누적 데이터 기반 자동 산출 미리보기
+// 프레임 8 -> 생성 모달: 누적 데이터 기반 자동 산출 미리보기 (미기록 항목은 null 반환 → UI placeholder 표시)
 app.get("/api/health/reports/preview", requireAuth, async (req, res, next) => {
   try {
     const userId = req.userId;
 
     const [uRows] = await pool.query(
-      "SELECT height_cm, widget_config FROM users WHERE user_id = ?",
+      "SELECT height_cm, gender, widget_config FROM users WHERE user_id = ?",
       [userId],
     );
     const uConfig = parseWidgetConfig(uRows[0]?.widget_config);
+    const gender = uRows[0]?.gender === "M" || uRows[0]?.gender === "F" ? uRows[0].gender : null;
 
     const [latestReports] = await pool.query(
       "SELECT * FROM inbody_reports WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
@@ -1891,39 +1923,47 @@ app.get("/api/health/reports/preview", requireAuth, async (req, res, next) => {
       ? Number(uRows[0].height_cm)
       : prev.height_cm
         ? Number(prev.height_cm)
-        : 165.0;
-    const hM = height_cm / 100;
-    const stdWeight = hM * hM * 21.5;
+        : null;
 
     const weight = latestWeight[0]?.value_primary
       ? Number(latestWeight[0].value_primary)
       : prev.weight
         ? Number(prev.weight)
-        : Number(stdWeight.toFixed(1));
+        : null;
+
     const skeletal_muscle = prev.skeletal_muscle
       ? Number(prev.skeletal_muscle)
       : uConfig.baseline_muscle
         ? Number(uConfig.baseline_muscle)
-        : Number((stdWeight * 0.40).toFixed(1));
+        : null;
+
     const body_fat = prev.body_fat
       ? Number(prev.body_fat)
       : uConfig.baseline_fat
         ? Number(uConfig.baseline_fat)
-        : Number((stdWeight * 0.24).toFixed(1));
-    const bmi = Number((weight / (hM * hM)).toFixed(1));
+        : null;
+
+    const bmi =
+      height_cm && weight
+        ? Number((weight / ((height_cm / 100) * (height_cm / 100))).toFixed(1))
+        : null;
 
     // 평균 혈당 기반 추정 HbA1c 공식: (avgGlucose + 46.7) / 28.7
-    let est_hba1c = prev.est_hba1c ? Number(prev.est_hba1c) : 5.8;
+    let est_hba1c =
+      prev.est_hba1c !== null && prev.est_hba1c !== undefined
+        ? Number(prev.est_hba1c)
+        : null;
     if (avgSugar[0]?.avg_sugar) {
       est_hba1c = Number(
         ((Number(avgSugar[0].avg_sugar) + 46.7) / 28.7).toFixed(1),
       );
     }
 
-    // 이번 달 실제 복약 순응도 자동 계산 (medications + medi_logs 연동)
-    let monthly_adherence = prev.monthly_adherence
-      ? Number(prev.monthly_adherence)
-      : 94;
+    // 이번 달 실제 복약 순응도 자동 계산 (등록된 약이 있으면 0%도 정확히 반영)
+    let monthly_adherence =
+      prev.monthly_adherence !== null && prev.monthly_adherence !== undefined
+        ? Number(prev.monthly_adherence)
+        : null;
     try {
       const today = kstToday();
       const [yStr, mStr, dStr] = today.split("-");
@@ -1965,15 +2005,16 @@ app.get("/api/health/reports/preview", requireAuth, async (req, res, next) => {
           sum += taken / active.length;
           activeDays += 1;
         }
-        if (activeDays > 0 && logRows.length > 0) {
+        if (activeDays > 0) {
           monthly_adherence = Math.round((sum / activeDays) * 100);
         }
       }
     } catch {
-      // 복약 데이터 집계 실패 시 기존 기본값 유지
+      // 복약 데이터 집계 실패 시 기존 값 유지
     }
 
     return ok(res, {
+      gender,
       height_cm,
       weight,
       skeletal_muscle,
@@ -2008,7 +2049,7 @@ app.get("/api/health/reports/:reportId", requireAuth, async (req, res, next) => 
     const prevScore = prev ? Number(prev.health_score ?? 0) : null;
 
     const [users] = await pool.query(
-      "SELECT name, birth_date, height_cm FROM users WHERE user_id = ?",
+      "SELECT name, birth_date, gender, height_cm FROM users WHERE user_id = ?",
       [req.userId],
     );
 
@@ -2033,6 +2074,10 @@ app.get("/api/health/reports/:reportId", requireAuth, async (req, res, next) => 
 
     return ok(res, {
       user_name: users[0]?.name || "",
+      user_gender:
+        users[0]?.gender === "M" || users[0]?.gender === "F"
+          ? users[0].gender
+          : null,
       report: {
         ...row,
         health_score: score,
@@ -2064,10 +2109,14 @@ app.post("/api/health/reports", requireAuth, async (req, res, next) => {
     await conn.beginTransaction();
 
     const [uRows] = await conn.query(
-      "SELECT points, height_cm FROM users WHERE user_id = ? FOR UPDATE",
+      "SELECT points, height_cm, gender FROM users WHERE user_id = ? FOR UPDATE",
       [userId],
     );
     const currentPoints = Number(uRows[0]?.points) || 0;
+    const userGender =
+      uRows[0]?.gender === "M" || uRows[0]?.gender === "F"
+        ? uRows[0].gender
+        : null;
     if (currentPoints < COST) {
       await conn.rollback();
       return fail(
@@ -2085,7 +2134,8 @@ app.post("/api/health/reports", requireAuth, async (req, res, next) => {
           ? Number(uRows[0].height_cm)
           : 165.0;
     const hM = height_cm / 100;
-    const stdWeight = hM * hM * 21.5;
+    const bmiFactor = userGender === "M" ? 22 : userGender === "F" ? 21 : 21.5;
+    const stdWeight = hM * hM * bmiFactor;
 
     const weight = Number(b.weight) || Number(stdWeight.toFixed(1));
     const skeletal_muscle =
@@ -2095,9 +2145,17 @@ app.post("/api/health/reports", requireAuth, async (req, res, next) => {
     const bmi = Number((weight / (hM * hM)).toFixed(1));
 
     const est_hba1c = Number(b.est_hba1c) || 5.8;
-    const monthly_adherence = Number(b.monthly_adherence) || 94;
+    const rawAdh = b.monthly_adherence;
+    const monthly_adherence =
+      rawAdh !== undefined &&
+      rawAdh !== null &&
+      rawAdh !== "" &&
+      Number.isFinite(Number(rawAdh))
+        ? Math.max(0, Math.min(100, Number(rawAdh)))
+        : 0;
     const health_score = computeInbodyScore({
       height_cm,
+      gender: userGender,
       weight,
       skeletal_muscle,
       body_fat,
@@ -2106,20 +2164,21 @@ app.post("/api/health/reports", requireAuth, async (req, res, next) => {
       monthly_adherence,
     });
 
+    const nowKst = kstNow();
     await conn.query(
       "UPDATE users SET points = points - ?, height_cm = ? WHERE user_id = ?",
       [COST, height_cm, userId],
     );
     await conn.query(
-      `INSERT INTO reward_logs (user_id, usage_detail, category, point_delta)
-       VALUES (?, '인바디 건강리포트 생성', 'REPORT_USE', ?)`,
-      [userId, -COST],
+      `INSERT INTO reward_logs (user_id, usage_detail, category, point_delta, processed_at)
+       VALUES (?, '인바디 건강리포트 생성', 'REPORT_USE', ?, ?)`,
+      [userId, -COST, nowKst],
     );
 
     const [ins] = await conn.query(
       `INSERT INTO inbody_reports
-        (user_id, health_score, height_cm, weight, skeletal_muscle, body_fat, bmi, est_hba1c, monthly_adherence)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (user_id, health_score, height_cm, weight, skeletal_muscle, body_fat, bmi, est_hba1c, monthly_adherence, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userId,
         health_score,
@@ -2130,6 +2189,7 @@ app.post("/api/health/reports", requireAuth, async (req, res, next) => {
         bmi,
         est_hba1c,
         monthly_adherence,
+        nowKst,
       ],
     );
 

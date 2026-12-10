@@ -14,6 +14,11 @@ function kstDatePlusDays(days) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
+function kstNow() {
+  const d = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+
 function generateBarcodeCode() {
   const digits = crypto.randomInt(100000000000, 999999999999).toString();
   return `MC-${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8, 12)}`;
@@ -250,10 +255,11 @@ module.exports = function createRewardsRouter({ pool, requireAuth }) {
         req.userId,
       ]);
 
+      const nowKst = kstNow();
       const [logResult] = await conn.query(
-        `INSERT INTO reward_logs (user_id, usage_detail, category, point_delta)
-         VALUES (?, ?, ?, ?)`,
-        [req.userId, `${item.name} 교환`, item.category, -item.points],
+        `INSERT INTO reward_logs (user_id, usage_detail, category, point_delta, processed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [req.userId, `${item.name} 교환`, item.category, -item.points, nowKst],
       );
 
       const barcodeCode = generateBarcodeCode();
@@ -261,8 +267,8 @@ module.exports = function createRewardsRouter({ pool, requireAuth }) {
 
       const [couponResult] = await conn.query(
         `INSERT INTO reward_coupons
-           (user_id, item_id, item_name, category, points_spent, barcode_code, status, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+           (user_id, item_id, item_name, category, points_spent, barcode_code, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`,
         [
           req.userId,
           item.item_id,
@@ -271,6 +277,7 @@ module.exports = function createRewardsRouter({ pool, requireAuth }) {
           item.points,
           barcodeCode,
           expiresAt,
+          nowKst,
         ],
       );
 
@@ -342,9 +349,9 @@ module.exports = function createRewardsRouter({ pool, requireAuth }) {
 
         await pool.query(
           `UPDATE reward_coupons
-              SET status = 'USED', used_at = NOW()
+              SET status = 'USED', used_at = ?
             WHERE coupon_id = ? AND user_id = ?`,
-          [couponId, req.userId],
+          [kstNow(), couponId, req.userId],
         );
 
         const [[updated]] = await pool.query(

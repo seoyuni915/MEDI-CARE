@@ -814,7 +814,7 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     return rows[0] || null;
   }
 
-  // 내 처방약 목록 (+ 최근 복약 기록 id/시각: 부작용 메모용)
+  // 내 처방약 목록 (+ 최근 복약 기록 id/시각/메모: 부작용 메모용)
   router.get('/api/medications', async (req, res, next) => {
     try {
       const [rows] = await pool.query(
@@ -823,10 +823,35 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
                 (SELECT l.med_log_id FROM medi_logs l WHERE l.medication_id = m.medication_id
                   ORDER BY l.dosed_at DESC LIMIT 1) AS last_log_id,
                 (SELECT ${DATETIME_COL('l.dosed_at')} FROM medi_logs l WHERE l.medication_id = m.medication_id
-                  ORDER BY l.dosed_at DESC LIMIT 1) AS last_dosed_at
+                  ORDER BY l.dosed_at DESC LIMIT 1) AS last_dosed_at,
+                (SELECT l.discomfort_memo FROM medi_logs l WHERE l.medication_id = m.medication_id
+                  ORDER BY l.dosed_at DESC LIMIT 1) AS last_memo
            FROM medications m
           WHERE m.user_id = ?
           ORDER BY m.dose_time ASC`,
+        [req.userId],
+      );
+      return ok(res, rows);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // 내 부작용 · 불편 증상 메모 전체 조회 (약 정보 탭 열람용)
+  router.get('/api/medications/memos', async (req, res, next) => {
+    try {
+      const [rows] = await pool.query(
+        `SELECT l.med_log_id, l.medication_id, m.drug_name,
+                ${TIME_COL('m.dose_time')} AS dose_time,
+                l.discomfort_memo,
+                ${DATETIME_COL('l.dosed_at')} AS dosed_at
+           FROM medi_logs l
+           JOIN medications m ON m.medication_id = l.medication_id
+          WHERE m.user_id = ?
+            AND l.discomfort_memo IS NOT NULL
+            AND TRIM(l.discomfort_memo) <> ''
+          ORDER BY l.dosed_at DESC, l.med_log_id DESC
+          LIMIT 100`,
         [req.userId],
       );
       return ok(res, rows);

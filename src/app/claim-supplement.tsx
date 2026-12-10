@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { BackHeader, ErrorText, FieldLabel, Input, PrimaryButton, Screen } from '@/components/ui';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError } from '@/lib/api';
-import { addSupplementDocuments, deleteUploadedDoc, fetchClaim } from '@/features/claim/api';
+import { addSupplementDocuments, deleteUploadedDoc, fetchClaim, fetchClaimDocuments } from '@/features/claim/api';
 import { PrivacyNote } from '@/features/claim/components';
 import { DOC_TYPE_LABEL, claimColors, formatWon } from '@/features/claim/constants';
 import DocumentCapture from '@/features/claim/DocumentCapture';
@@ -29,6 +29,8 @@ export default function ClaimSupplement() {
   const claimId = Number(id);
   const [claim, setClaim] = useState<Claim | null>(null);
   const [keptDocs, setKeptDocs] = useState<ClaimDocument[]>([]);
+  const [keptPreviews, setKeptPreviews] = useState<Record<string, string | null>>({});
+  const [previewModal, setPreviewModal] = useState<{ label: string; uri: string } | null>(null);
   const [docs, setDocs] = useState<AttachedDoc[]>([]);
   const [facility, setFacility] = useState('');
   const [amount, setAmount] = useState('');
@@ -39,15 +41,32 @@ export default function ClaimSupplement() {
   const [doneOpen, setDoneOpen] = useState(false);
 
   useEffect(() => {
-    fetchClaim(claimId)
-      .then((c) => {
+    let active = true;
+    Promise.all([
+      fetchClaim(claimId),
+      fetchClaimDocuments(claimId).catch(() => null),
+    ])
+      .then(([c, docRes]) => {
+        if (!active) return;
         setClaim(c);
         setKeptDocs(c.document_urls ?? []);
         setFacility(c.facility_name ?? '');
         setAmount(String(c.claim_amount ?? ''));
         setDetail(c.claim_detail ?? '');
+        if (docRes?.documents) {
+          const map: Record<string, string | null> = {};
+          for (const item of docRes.documents) {
+            map[item.url] = item.data_uri ?? null;
+          }
+          setKeptPreviews(map);
+        }
       })
-      .catch(() => setError('청구 정보를 불러오지 못했습니다.'));
+      .catch(() => {
+        if (active) setError('청구 정보를 불러오지 못했습니다.');
+      });
+    return () => {
+      active = false;
+    };
   }, [claimId]);
 
   const leave = () => {
@@ -156,22 +175,48 @@ export default function ClaimSupplement() {
           {keptDocs.length > 0 ? (
             <View style={{ marginTop: 18 }}>
               <Text style={s.sectionTitle}>기존 첨부 서류 ({keptDocs.length}장)</Text>
-              {keptDocs.map((d, i) => (
-                <View key={`${d.url}-${i}`} style={s.docRow}>
-                  <View style={s.docBadge}>
-                    <Text style={s.docBadgeText}>기존</Text>
+              {keptDocs.map((d, i) => {
+                const uri = keptPreviews[d.url] ?? null;
+                return (
+                  <View key={`${d.url}-${i}`} style={s.docRow}>
+                    <Pressable
+                      onPress={() => {
+                        if (uri) {
+                          setPreviewModal({
+                            label: `기존 · ${DOC_TYPE_LABEL[d.type]}`,
+                            uri,
+                          });
+                        }
+                      }}
+                      disabled={!uri}
+                      accessibilityRole="button"
+                      style={s.docMainPress}
+                    >
+                      {uri ? (
+                        <Image source={{ uri }} style={s.thumb} />
+                      ) : (
+                        <View style={s.docBadge}>
+                          <Text style={s.docBadgeText}>기존</Text>
+                        </View>
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]}</Text>
+                        <Text style={s.docSub}>
+                          {uri ? '기존 제출 · 눌러서 확대 보기' : '기존 제출 서류'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setKeptDocs((list) => list.filter((_, j) => j !== i))}
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      style={s.remove}
+                    >
+                      <Text style={s.removeText}>빼기</Text>
+                    </Pressable>
                   </View>
-                  <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]}</Text>
-                  <Pressable
-                    onPress={() => setKeptDocs((list) => list.filter((_, j) => j !== i))}
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    style={s.remove}
-                  >
-                    <Text style={s.removeText}>빼기</Text>
-                  </Pressable>
-                </View>
-              ))}
+                );
+              })}
             </View>
           ) : null}
 
@@ -186,8 +231,22 @@ export default function ClaimSupplement() {
 
           {docs.map((d, i) => (
             <View key={d.url} style={s.docRow}>
-              <Image source={{ uri: d.preview }} style={s.thumb} />
-              <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]} (신규)</Text>
+              <Pressable
+                onPress={() =>
+                  setPreviewModal({
+                    label: `신규 · ${DOC_TYPE_LABEL[d.type]}`,
+                    uri: d.preview,
+                  })
+                }
+                accessibilityRole="button"
+                style={s.docMainPress}
+              >
+                <Image source={{ uri: d.preview }} style={s.thumb} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.docLabel}>{DOC_TYPE_LABEL[d.type]} (신규)</Text>
+                  <Text style={s.docSub}>눌러서 확대 보기</Text>
+                </View>
+              </Pressable>
               <Pressable
                 onPress={() => handleRemoveNewDoc(i)}
                 accessibilityRole="button"
@@ -216,6 +275,42 @@ export default function ClaimSupplement() {
         onClose={() => setCaptureOpen(false)}
         onAdded={({ doc }) => setDocs((list) => [...list, doc])}
       />
+
+      <Modal
+        visible={!!previewModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewModal(null)}
+      >
+        <View style={s.backdrop}>
+          <View style={s.previewCard}>
+            <View style={s.previewHead}>
+              <Text style={s.modalTitle}>{previewModal?.label}</Text>
+              <Pressable
+                onPress={() => setPreviewModal(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="닫기"
+                style={s.previewCloseBtn}
+              >
+                <Text style={s.previewCloseText}>✕</Text>
+              </Pressable>
+            </View>
+            {previewModal?.uri ? (
+              <Image
+                source={{ uri: previewModal.uri }}
+                style={s.previewImage}
+                resizeMode="contain"
+              />
+            ) : null}
+            <PrimaryButton
+              label="닫기"
+              onPress={() => setPreviewModal(null)}
+              style={{ marginTop: 14 }}
+            />
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={doneOpen} transparent animationType="fade" onRequestClose={() => setDoneOpen(false)}>
         <View style={s.backdrop}>
@@ -282,12 +377,19 @@ const s = StyleSheet.create({
     backgroundColor: '#E6F7F2',
   },
   docBadgeText: { fontSize: 12, fontWeight: '800', color: colors.tealDark },
+  docMainPress: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   thumb: { width: 56, height: 56, borderRadius: 8, backgroundColor: colors.field },
-  docLabel: { flex: 1, fontSize: 16, fontWeight: '600', color: colors.ink2 },
+  docLabel: { fontSize: 16, fontWeight: '600', color: colors.ink2 },
+  docSub: { marginTop: 2, fontSize: 12, fontWeight: '600', color: colors.tealDark },
   remove: { minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center' },
   removeText: { fontSize: 15, fontWeight: '700', color: colors.error },
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'center', alignItems: 'center', padding: 24 },
   modalCard: { width: '100%', maxWidth: 360, padding: 22, borderRadius: 22, backgroundColor: colors.white },
+  previewCard: { width: '100%', maxWidth: 380, padding: 20, borderRadius: 22, backgroundColor: colors.white },
+  previewHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  previewCloseBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
+  previewCloseText: { fontSize: 15, fontWeight: '700', color: '#475569' },
+  previewImage: { width: '100%', height: 340, borderRadius: 12, backgroundColor: colors.field },
   modalTitle: { fontSize: 19, fontWeight: '700', color: colors.ink },
   modalBody: { marginTop: 10, fontSize: 15, lineHeight: 22, color: colors.ink3 },
 });

@@ -134,10 +134,20 @@ export default function MyInsuranceEdit() {
           <View style={s.scanBox}>
             <Text style={s.scanTitle}>보험증권 사진으로 자동 채우기 (선택)</Text>
             <View style={s.scanRow}>
-              <Pressable onPress={() => scan('camera')} accessibilityRole="button" style={s.scanBtn}>
+              <Pressable
+                onPress={() => scan('camera')}
+                disabled={scanning}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.scanBtn, (pressed || scanning) && { opacity: 0.65 }]}
+              >
                 <Text style={s.scanBtnText}>촬영하기</Text>
               </Pressable>
-              <Pressable onPress={() => scan('library')} accessibilityRole="button" style={s.scanBtn}>
+              <Pressable
+                onPress={() => scan('library')}
+                disabled={scanning}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.scanBtn, (pressed || scanning) && { opacity: 0.65 }]}
+              >
                 <Text style={s.scanBtnText}>앨범에서 선택</Text>
               </Pressable>
             </View>

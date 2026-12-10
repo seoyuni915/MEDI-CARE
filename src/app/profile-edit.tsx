@@ -102,9 +102,26 @@ export default function ProfileEditScreen() {
 
   const handlePhoneChange = (text: string) => {
     const digits = text.replace(/\D/g, '').slice(0, 11);
+    if (digits.length === 0) {
+      setGuardianPhone('');
+      setGuardianAlert(false);
+      return;
+    }
+    setError('');
     if (digits.length <= 3) setGuardianPhone(digits);
     else if (digits.length <= 7) setGuardianPhone(`${digits.slice(0, 3)}-${digits.slice(3)}`);
     else setGuardianPhone(`${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`);
+  };
+
+  const handleToggleGuardianAlert = (next: boolean) => {
+    const digits = guardianPhone.replace(/\D/g, '');
+    if (next && !digits) {
+      setError('보호자 연락처를 먼저 입력해야 안심 알림을 켤 수 있어요.');
+      setGuardianAlert(false);
+      return;
+    }
+    setError('');
+    setGuardianAlert(next);
   };
 
   const handleSubmit = async () => {
@@ -117,6 +134,10 @@ export default function ProfileEditScreen() {
     const rawPhoneDigits = guardianPhone.replace(/\D/g, '');
     if (rawPhoneDigits && !/^\d{10,11}$/.test(rawPhoneDigits)) {
       setError('보호자 연락처는 숫자 10~11자리로 입력해 주세요.');
+      return;
+    }
+    if (guardianAlert && !rawPhoneDigits) {
+      setError('보호자 연락처를 먼저 입력해야 안심 알림을 켤 수 있어요.');
       return;
     }
 
@@ -409,7 +430,7 @@ export default function ProfileEditScreen() {
                 </View>
                 <Switch
                   value={guardianAlert}
-                  onValueChange={setGuardianAlert}
+                  onValueChange={handleToggleGuardianAlert}
                   trackColor={{ false: '#CBD5E1', true: '#99F6E4' }}
                   thumbColor={guardianAlert ? colors.tealDark : '#F8FAFC'}
                 />

@@ -29,6 +29,11 @@ export interface User {
 export type PublicUser = Omit<User, "password">;
 
 // 응급수첩 정보 (/api/users/me/emergency 응답)
+export interface EmergencyMedication {
+  drug_name: string;
+  times: string[];
+}
+
 export interface EmergencyInfo {
   name: string;
   birth_date: string;
@@ -38,6 +43,7 @@ export interface EmergencyInfo {
   guardian_name?: string | null;
   guardian_relation?: string | null;
   guardian_phone?: string | null;
+  current_medications?: EmergencyMedication[];
 }
 
 // 3. 건강리포트 테이블 (inbody_reports)
@@ -70,6 +76,8 @@ export interface WidgetConfig {
   target_kcal?: number;
   water_goal?: number;
   step_goal?: number;
+  baseline_muscle?: number;
+  baseline_fat?: number;
   body_prompt_seen?: boolean;
 }
 

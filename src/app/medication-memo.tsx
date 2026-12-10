@@ -25,12 +25,14 @@ import { saveMemo } from '@/features/medication/api';
 const MAX = 500;
 
 export default function MedicationMemo() {
-  const { logId, name, at } = useLocalSearchParams<{
+  const { logId, name, at, memo: initialMemo } = useLocalSearchParams<{
     logId: string;
     name?: string;
     at?: string;
+    memo?: string;
   }>();
-  const [memo, setMemo] = useState('');
+  const isEditing = Boolean(initialMemo && initialMemo.trim().length > 0);
+  const [memo, setMemo] = useState(initialMemo ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedModalOpen, setSavedModalOpen] = useState(false);
@@ -65,7 +67,7 @@ export default function MedicationMemo() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <BackHeader
-          title="부작용 · 불편 증상 기록"
+          title={isEditing ? '부작용 · 불편 증상 수정' : '부작용 · 불편 증상 기록'}
           sub="불편했던 증상을 기록해 다음 진료 시 의사에게 보여줘요"
           onBack={handleBack}
         />
@@ -97,7 +99,7 @@ export default function MedicationMemo() {
 
           <ErrorText>{error}</ErrorText>
           <PrimaryButton
-            label="기록하기"
+            label={isEditing ? '수정 저장하기' : '기록하기'}
             onPress={save}
             disabled={!memo.trim()}
             loading={saving}

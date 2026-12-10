@@ -378,7 +378,7 @@ export default function RewardsScreen() {
 
             <View style={styles.storeHintBox}>
               <Text style={styles.storeHintText}>
-                💡 복약 인증(+20P), 식단·건강 기록(+10~20P)으로 매일 포인트를 모아
+                💡 복약 인증(+20P), 식단 기록(+5P · 권장 칼로리 +50P), 컨디션·걷기·실비 청구(+10P)로 매일 포인트를 모아
                 원하는 건강 상품으로 교환할 수 있어요.
               </Text>
             </View>
@@ -959,50 +959,6 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     color: '#1D56D8',
-  },
-  historyStatCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 14,
-    paddingHorizontal: 10,
-    marginBottom: 14,
-  },
-  walletStatRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-  },
-  walletStatBox: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  walletStatDivider: {
-    width: 1,
-    height: 28,
-    backgroundColor: '#E2E8F0',
-  },
-  walletStatLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-    marginBottom: 2,
-  },
-  walletStatEarn: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F766E',
-  },
-  walletStatSpend: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#DC2626',
   },
   errorBanner: {
     flexDirection: 'row',

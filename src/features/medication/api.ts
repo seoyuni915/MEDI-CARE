@@ -7,6 +7,7 @@ import type {
   DrugInfo,
   DrugSuggestion,
   MedicationItem,
+  MedicationMemoItem,
   OcrResult,
   RegMethod,
   VerifyResult,
@@ -22,6 +23,9 @@ export const fetchMonthLogs = (month: string) =>
   request<DoseLog[]>(`/api/medications/logs?month=${encodeURIComponent(month)}`, {
     auth: true,
   });
+
+export const fetchMedicationMemos = () =>
+  request<MedicationMemoItem[]>('/api/medications/memos', { auth: true });
 
 export const fetchDrugInfo = (medicationId: number) =>
   request<DrugInfo | null>(`/api/medications/${medicationId}/info`, { auth: true });

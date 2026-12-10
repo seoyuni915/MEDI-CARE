@@ -6,6 +6,16 @@ export interface MedicationItem extends Medication {
   end_date: string | null; // 복용 종료일 'YYYY-MM-DD' (NULL이면 제한 없음)
   last_log_id: number | null;
   last_dosed_at: string | null;
+  last_memo?: string | null;
+}
+
+export interface MedicationMemoItem {
+  med_log_id: number;
+  medication_id: number;
+  drug_name: string;
+  dose_time: string;
+  discomfort_memo: string;
+  dosed_at: string;
 }
 
 export type DoseLog = MediLog;
