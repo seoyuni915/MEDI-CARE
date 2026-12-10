@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -18,7 +18,9 @@ import {
   fetchDrugInfo,
   fetchMedications,
   logDose,
+  logDoseBatch,
   verifyPill,
+  verifyPillsBatch,
 } from '@/features/medication/api';
 import { formatDoseTime } from '@/features/medication/schedule';
 import { pickImageBase64 } from '@/features/insurance/components';
@@ -36,31 +38,63 @@ const MINT = '#5eead4';
 type Phase = 'ready' | 'checking' | 'matched' | 'failed' | 'saving';
 
 export default function MedicationScan() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const medicationId = Number(Array.isArray(id) ? id[0] : id);
+  const { id, ids } = useLocalSearchParams<{ id?: string; ids?: string }>();
+  const targetIds = useMemo<number[]>(() => {
+    const rawIds = Array.isArray(ids) ? ids[0] : ids;
+    if (typeof rawIds === 'string' && rawIds.trim()) {
+      const parsed = rawIds
+        .split(',')
+        .map((v: string) => Number(v.trim()))
+        .filter((n: number) => Number.isInteger(n) && n > 0);
+      if (parsed.length > 0) return Array.from(new Set<number>(parsed));
+    }
+    const rawId = Number(Array.isArray(id) ? id[0] : id);
+    return Number.isInteger(rawId) && rawId > 0 ? [rawId] : [];
+  }, [id, ids]);
+  const isBatch = targetIds.length > 1;
+  const primaryId = targetIds[0] ?? NaN;
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const [cameraReady, setCameraReady] = useState(false);
 
-  const [med, setMed] = useState<MedicationItem | null>(null);
-  const [info, setInfo] = useState<DrugInfo | null>(null);
+  const [targetMeds, setTargetMeds] = useState<MedicationItem[]>([]);
+  const [infoMap, setInfoMap] = useState<Record<number, DrugInfo | null>>({});
   const [phase, setPhase] = useState<Phase>('ready');
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [message, setMessage] = useState('');
   const [donePoints, setDonePoints] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!Number.isFinite(medicationId)) return;
+    if (targetIds.length === 0) return;
+    let active = true;
+    const idSet = new Set(targetIds);
     fetchMedications()
-      .then((list) =>
-        setMed((list ?? []).find((m) => m.medication_id === medicationId) ?? null),
-      )
+      .then((list) => {
+        if (!active) return;
+        const found = (list ?? []).filter((m) => idSet.has(m.medication_id));
+        setTargetMeds(found);
+      })
       .catch(() => {});
-    fetchDrugInfo(medicationId)
-      .then(setInfo)
-      .catch(() => {});
-  }, [medicationId]);
+
+    Promise.all(
+      targetIds.map(async (mid) => {
+        const d = await fetchDrugInfo(mid).catch(() => null);
+        return [mid, d] as const;
+      }),
+    ).then((pairs) => {
+      if (!active) return;
+      const next: Record<number, DrugInfo | null> = {};
+      for (const [mid, d] of pairs) next[mid] = d;
+      setInfoMap(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [targetIds]);
+
+  const med = targetMeds[0] ?? null;
+  const info = med ? (infoMap[med.medication_id] ?? null) : null;
 
   const handleBack = () => {
     if (router.canGoBack()) router.back();
@@ -68,17 +102,20 @@ export default function MedicationScan() {
   };
 
   const runVerify = async (base64: string) => {
+    if (targetIds.length === 0) return;
     setMessage('');
     setPhase('checking');
     try {
-      const res = await verifyPill(medicationId, base64);
+      const res = isBatch
+        ? await verifyPillsBatch(targetIds, base64)
+        : await verifyPill(primaryId, base64);
       setResult(res);
       if (res.matched && res.dose_token) {
         setPhase('matched');
       } else {
         setPhase('failed');
         setMessage(
-          res.reason || '약을 확인하지 못했어요. 다시 비춰서 촬영해 주세요.',
+          res.reason || '약을 확인하지 못했어요. 개수와 모양이 잘 보이게 다시 촬영해 주세요.',
         );
       }
     } catch (err) {
@@ -131,14 +168,19 @@ export default function MedicationScan() {
     void runVerify('DEMO_PILL_IMAGE_BASE64');
   };
 
-  // 복용 완료 인증 + 포인트 적립
+  // 복용 완료 인증 + 포인트 적립 (단일 · 묶음 공통)
   const confirmDose = async () => {
     if (!result?.dose_token) return;
     setPhase('saving');
     setMessage('');
     try {
-      const log = await logDose(medicationId, result.dose_token);
-      setDonePoints(log.earned_points ?? 20);
+      if (isBatch) {
+        const res = await logDoseBatch(result.dose_token);
+        setDonePoints(res.total_earned_points ?? targetIds.length * 20);
+      } else {
+        const log = await logDose(primaryId, result.dose_token);
+        setDonePoints(log.earned_points ?? 20);
+      }
     } catch (err) {
       setPhase('matched');
       setMessage(
@@ -150,6 +192,12 @@ export default function MedicationScan() {
   };
 
   const doseTime = med ? formatDoseTime(med.dose_time) : '';
+  const expectedCount = Math.max(1, targetMeds.length || targetIds.length);
+  const targetTitle = isBatch
+    ? targetMeds.length > 0
+      ? `${targetMeds[0].drug_name} 외 ${targetMeds.length - 1}종`
+      : `함께 복용할 약 ${expectedCount}종`
+    : med?.drug_name ?? '복용할 약';
   const matched = phase === 'matched' || phase === 'saving';
 
   return (
@@ -171,13 +219,29 @@ export default function MedicationScan() {
 
         <View style={styles.guide}>
           <Text style={styles.guideText}>
-            {med ? `[${med.drug_name}]` : '복용할 약'}
-            {doseTime ? ` · 오늘 ${doseTime}` : ''}
+            {isBatch
+              ? `함께 복용할 약 ${expectedCount}종${doseTime ? ` · ${doseTime}` : ''}`
+              : `${med ? `[${med.drug_name}]` : '복용할 약'}${doseTime ? ` · 오늘 ${doseTime}` : ''}`}
           </Text>
+          {isBatch && targetMeds.length > 0 ? (
+            <View style={styles.batchDrugList}>
+              {targetMeds.map((m) => {
+                const c = infoMap[m.medication_id]?.chart;
+                return (
+                  <Text key={m.medication_id} style={styles.batchDrugItem} numberOfLines={1}>
+                    • {m.drug_name}
+                    {c ? ` (${c})` : ''}
+                  </Text>
+                );
+              })}
+            </View>
+          ) : null}
           <Text style={styles.guideSubText}>
-            {info?.chart
-              ? `약 이름(포장/약봉투) 또는 성상(${info.chart})이 잘 보이게 비춰주세요`
-              : '약 이름이 보이는 약봉투·포장 또는 알약을 선명하게 비춰주세요'}
+            {isBatch
+              ? `총 ${expectedCount}알이 모두 보이게 촬영해 주세요 (개수 · 대략적인 모양/색깔 확인)`
+              : info?.chart
+                ? `1알의 개수와 대략적인 모양·색깔(${info.chart})을 확인해요`
+                : '알약 개수와 대략적인 모양·색깔이 잘 보이게 비춰주세요'}
           </Text>
         </View>
 
@@ -222,10 +286,10 @@ export default function MedicationScan() {
             <View style={styles.scanLine} />
           </View>
 
-          {matched && result && med ? (
+          {matched && result ? (
             <View style={styles.matchChip}>
               <Text style={styles.matchChipText}>
-                ✓ {med.drug_name} 일치 ({Math.round(result.match_rate)}%)
+                ✓ {targetTitle} 확인 ({Math.round(result.match_rate)}%)
               </Text>
             </View>
           ) : null}
@@ -237,7 +301,12 @@ export default function MedicationScan() {
               <View style={styles.mismatchBox}>
                 <Text style={styles.mismatchTitle}>⚠ 등록된 약과 일치하지 않아요</Text>
                 <Text style={styles.failText}>{message}</Text>
-                {result?.detected_drug ? (
+                {result?.detected_count !== null && result?.detected_count !== undefined ? (
+                  <Text style={styles.mismatchMeta}>
+                    예정 {result.expected_count ?? expectedCount}알 · 사진 인식 {result.detected_count}알
+                    {result.detected_drug ? ` (${result.detected_drug})` : ''}
+                  </Text>
+                ) : result?.detected_drug ? (
                   <Text style={styles.mismatchMeta}>
                     인식된 대상: {result.detected_drug} (일치율 {Math.round(result.match_rate)}%)
                   </Text>
@@ -312,13 +381,25 @@ export default function MedicationScan() {
             <View style={styles.okChip}>
               <Text style={styles.okChipText}>AI 인식 성공</Text>
             </View>
-            <Text style={styles.panelName}>{med?.drug_name}</Text>
+            <Text style={styles.panelName}>{targetTitle}</Text>
             <Text style={styles.panelSchedule}>
               처방 일정: {doseTime}
+              {result?.detected_count !== null && result?.detected_count !== undefined
+                ? ` · ${result.detected_count}알 확인`
+                : ''}
               {result?.reason ? ` · ${result.reason}` : ''}
             </Text>
 
-            {info?.use_method ? (
+            {isBatch && targetMeds.length > 0 ? (
+              <View style={styles.checkBox}>
+                <Text style={styles.checkTitle}>함께 인증되는 약 ({targetMeds.length}종)</Text>
+                {targetMeds.map((m) => (
+                  <Text key={m.medication_id} style={styles.checkText}>
+                    • {m.drug_name} ({formatDoseTime(m.dose_time)})
+                  </Text>
+                ))}
+              </View>
+            ) : info?.use_method ? (
               <View style={styles.checkBox}>
                 <Text style={styles.checkTitle}>복용 전 확인사항</Text>
                 <Text style={styles.checkText}>{info.use_method}</Text>
@@ -341,7 +422,7 @@ export default function MedicationScan() {
                 <ActivityIndicator color={colors.white} />
               ) : (
                 <Text style={styles.confirmText}>
-                  복용 완료 인증하고 +20P 받기
+                  복용 완료 인증하고 +{expectedCount * 20}P 받기
                 </Text>
               )}
             </Pressable>
@@ -368,7 +449,7 @@ export default function MedicationScan() {
             </View>
             <Text style={styles.modalTitle}>복용 인증 완료!</Text>
             <Text style={styles.modalDesc}>
-              {med?.drug_name} 복용이 확인되어{'\n'}+{donePoints ?? 20}P가 적립되었어요.
+              {targetTitle} 복용이 확인되어{'\n'}+{donePoints ?? expectedCount * 20}P가 적립되었어요.
             </Text>
             <Pressable
               onPress={() => {
@@ -423,12 +504,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   guideSubText: {
-    marginTop: 4,
+    marginTop: 6,
     fontSize: 12,
     fontWeight: '500',
     color: '#cbd5e1',
     textAlign: 'center',
     lineHeight: 17,
+  },
+  batchDrugList: {
+    marginTop: 6,
+    gap: 2,
+  },
+  batchDrugItem: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: MINT,
+    textAlign: 'center',
   },
   frame: {
     marginHorizontal: sizes.gutter + 6,

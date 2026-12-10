@@ -283,22 +283,6 @@ export default function RewardsScreen() {
             <Text style={styles.walletPoints}>{points.toLocaleString()}</Text>
             <Text style={styles.walletUnit}>P</Text>
           </View>
-
-          <View style={styles.walletStatRow}>
-            <View style={styles.walletStatBox}>
-              <Text style={styles.walletStatLabel}>누적 적립</Text>
-              <Text style={styles.walletStatEarn}>
-                +{totalEarned.toLocaleString()}P
-              </Text>
-            </View>
-            <View style={styles.walletStatDivider} />
-            <View style={styles.walletStatBox}>
-              <Text style={styles.walletStatLabel}>누적 사용</Text>
-              <Text style={styles.walletStatSpend}>
-                -{totalSpent.toLocaleString()}P
-              </Text>
-            </View>
-          </View>
         </View>
 
         {error ? (
@@ -559,6 +543,22 @@ export default function RewardsScreen() {
         {/* 탭 3: 포인트 적립/사용 내역 */}
         {(!loading || summary) && activeTab === 'history' ? (
           <View>
+            <View style={styles.historyStatCard}>
+              <View style={styles.walletStatBox}>
+                <Text style={styles.walletStatLabel}>누적 적립</Text>
+                <Text style={styles.walletStatEarn}>
+                  +{totalEarned.toLocaleString()}P
+                </Text>
+              </View>
+              <View style={styles.walletStatDivider} />
+              <View style={styles.walletStatBox}>
+                <Text style={styles.walletStatLabel}>누적 사용</Text>
+                <Text style={styles.walletStatSpend}>
+                  -{totalSpent.toLocaleString()}P
+                </Text>
+              </View>
+            </View>
+
             <View style={styles.filterRow}>
               {(
                 [
@@ -939,7 +939,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 4,
-    marginBottom: 16,
   },
   walletPoints: {
     fontSize: 34,
@@ -951,6 +950,17 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     color: '#1D56D8',
+  },
+  historyStatCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    marginBottom: 14,
   },
   walletStatRow: {
     flexDirection: 'row',

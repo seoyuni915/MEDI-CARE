@@ -32,7 +32,16 @@ export interface VerifyResult {
   match_rate: number;
   dose_token: string | null;
   reason?: string | null;
+  expected_count?: number;
+  detected_count?: number | null;
   detected_drug?: string | null;
+}
+
+export interface BatchDoseLogResult {
+  logged_ids: number[];
+  logged_count: number;
+  total_earned_points: number;
+  dosed_at: string;
 }
 
 export interface AllergyWarningItem {

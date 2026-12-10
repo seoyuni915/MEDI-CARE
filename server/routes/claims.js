@@ -366,6 +366,51 @@ module.exports = function claimRoutes({ pool, requireAuth }) {
     }
   });
 
+  // 청구 첨부 서류 이미지 조회 (본인 소유 청구·마스킹된 파일만 안전 반환)
+  router.get('/api/claims/:id/documents', requireAuth, async (req, res, next) => {
+    const claimId = Number(req.params.id);
+    if (!Number.isInteger(claimId) || claimId <= 0) {
+      return fail(res, 400, '올바른 청구 번호가 아닙니다.');
+    }
+    try {
+      const [rows] = await pool.query(
+        'SELECT claim_id, facility_name, document_urls FROM insurance_claims WHERE claim_id = ? AND user_id = ?',
+        [claimId, req.userId],
+      );
+      if (rows.length === 0) return fail(res, 404, '청구 내역을 찾을 수 없습니다.');
+
+      const docs = parseDocs(rows[0].document_urls);
+      const loaded = await Promise.all(
+        docs.map(async (d) => {
+          const valid = await isOwnUpload(req.userId, d.url);
+          if (!valid) {
+            return { type: d.type, url: d.url, data_uri: null, missing: true };
+          }
+          try {
+            const name = path.basename(d.url);
+            const buf = await fs.readFile(path.join(UPLOAD_DIR, name));
+            return {
+              type: d.type,
+              url: d.url,
+              data_uri: `data:image/jpeg;base64,${buf.toString('base64')}`,
+              missing: false,
+            };
+          } catch {
+            return { type: d.type, url: d.url, data_uri: null, missing: true };
+          }
+        }),
+      );
+
+      return ok(res, {
+        claim_id: claimId,
+        facility_name: rows[0].facility_name,
+        documents: loaded,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // 청구 취소/삭제 — 접수(REQ) 또는 보완요청/반려(SUP) 상태만 가능 (심사중 REV / 지급완료 COM 불가)
   // 삭제 시 지급됐던 +10P 회수 + 첨부 이미지 파일 정리
   router.delete('/api/claims/:id', requireAuth, async (req, res, next) => {

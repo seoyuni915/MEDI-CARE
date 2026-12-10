@@ -1,5 +1,13 @@
 import { request } from '@/lib/api';
-import type { Claim, ClaimDocument, ClaimList, CreateClaimResult, DocType, ScanResult } from './types';
+import type {
+  Claim,
+  ClaimDocument,
+  ClaimDocumentsResponse,
+  ClaimList,
+  CreateClaimResult,
+  DocType,
+  ScanResult,
+} from './types';
 
 // 실비청구 API — server/routes/claims.js
 
@@ -25,6 +33,9 @@ export const createClaim = (body: {
 export const fetchClaims = () => request<ClaimList>('/api/claims', { auth: true });
 
 export const fetchClaim = (id: number) => request<Claim>(`/api/claims/${id}`, { auth: true });
+
+export const fetchClaimDocuments = (id: number) =>
+  request<ClaimDocumentsResponse>(`/api/claims/${id}/documents`, { auth: true });
 
 export const deleteUploadedDoc = (url: string) =>
   request<{ deleted: boolean; url: string }>('/api/claims/uploads', {

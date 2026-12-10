@@ -242,6 +242,10 @@ export default function MedicationTabScreen() {
     () => (selected ? buildSchedule(selected, meds, logsByDay) : []),
     [selected, meds, logsByDay],
   );
+  const nowScheduleItems = useMemo(
+    () => schedule.filter((it) => it.status === 'now'),
+    [schedule],
+  );
 
   // 약 정보 탭용: 같은 이름의 약(예: 1일 3회 등록)은 한 종류로 묶어서 표시
   const groupedMeds = useMemo(() => {
@@ -552,6 +556,43 @@ export default function MedicationTabScreen() {
                   총 {schedule.length}회 · 최대 +{schedule.length * 20}P
                 </Text>
               </View>
+
+              {nowScheduleItems.length >= 2 ? (
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: '/medication-scan',
+                      params: {
+                        ids: nowScheduleItems
+                          .map((it) => it.medication.medication_id)
+                          .join(','),
+                      },
+                    })
+                  }
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.batchArCard,
+                    pressed && { opacity: 0.88 },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.batchArOverline}>
+                      한 번에 복용할 약 {nowScheduleItems.length}종 · 최대 +
+                      {nowScheduleItems.length * 20}P
+                    </Text>
+                    <Text style={styles.batchArTitle} numberOfLines={1}>
+                      {nowScheduleItems[0].medication.drug_name} 외{' '}
+                      {nowScheduleItems.length - 1}종 한 번에 AR 인증
+                    </Text>
+                    <Text style={styles.batchArSub}>
+                      약 {nowScheduleItems.length}알을 한꺼번에 촬영해 개수·모양으로 간편 인증해요
+                    </Text>
+                  </View>
+                  <View style={styles.batchArPill}>
+                    <Text style={styles.batchArPillText}>일괄 인증</Text>
+                  </View>
+                </Pressable>
+              ) : null}
 
               {schedule.length === 0 ? (
                 <View style={styles.emptyDayBox}>
@@ -1419,6 +1460,43 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   dayCount: { fontSize: 13, fontWeight: '700', color: '#1E9886' },
+  batchArCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: '#0F766E',
+    marginBottom: 12,
+  },
+  batchArOverline: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#99F6E4',
+    marginBottom: 3,
+  },
+  batchArTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  batchArSub: {
+    marginTop: 3,
+    fontSize: 12,
+    color: '#CCFBF1',
+    lineHeight: 16,
+  },
+  batchArPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+  },
+  batchArPillText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F766E',
+  },
   emptyDayBox: {
     padding: 20,
     borderRadius: 16,

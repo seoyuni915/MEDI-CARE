@@ -17,7 +17,7 @@ import type { PublicUser } from '../../../types/database';
 import { ErrorText, FieldLabel, Input, PrimaryButton, Screen } from '@/components/ui';
 import { colors, sizes } from '@/constants/theme';
 import { ApiError, request } from '@/lib/api';
-import { cancelClaim, createClaim, deleteUploadedDoc, fetchClaims } from '@/features/claim/api';
+import { cancelClaim, createClaim, deleteUploadedDoc, fetchClaimDocuments, fetchClaims } from '@/features/claim/api';
 import { ClaimHeader, ClaimTabs, PrivacyNote, StatusBadge } from '@/features/claim/components';
 import {
   DOC_TYPE_LABEL,
@@ -27,7 +27,7 @@ import {
   formatWon,
 } from '@/features/claim/constants';
 import DocumentCapture, { type CaptureResult } from '@/features/claim/DocumentCapture';
-import type { AttachedDoc, Claim, ClaimList, DocType } from '@/features/claim/types';
+import type { AttachedDoc, Claim, ClaimDocumentPreview, ClaimList, DocType } from '@/features/claim/types';
 
 // 실비 청구 통합 탭 (Figma 12 새로 청구하기 + Figma 13 청구 진행 내역)
 const ALL_TYPES: DocType[] = ['RECEIPT', 'DETAIL', 'PRESCRIPTION'];
@@ -59,6 +59,15 @@ export default function ClaimScreen() {
   const [historyError, setHistoryError] = useState('');
   const [cancelTarget, setCancelTarget] = useState<Claim | null>(null);
   const [canceling, setCanceling] = useState(false);
+
+  // ── 첨부 서류 보기 모달 상태 (#4) ──
+  const [docViewer, setDocViewer] = useState<{
+    claim: Claim;
+    loading: boolean;
+    docs: ClaimDocumentPreview[];
+    index: number;
+    error: string;
+  } | null>(null);
 
   // ── 인앱 안내 모달 ──
   const [notice, setNotice] = useState<{ title: string; message?: string; onConfirm?: () => void } | null>(null);
@@ -137,6 +146,31 @@ export default function ClaimScreen() {
     setDocs((list) => list.filter((_, j) => j !== index));
     if (target?.url) {
       void deleteUploadedDoc(target.url).catch(() => {});
+    }
+  };
+
+  const handleOpenDocs = async (claim: Claim) => {
+    setDocViewer({ claim, loading: true, docs: [], index: 0, error: '' });
+    try {
+      const res = await fetchClaimDocuments(claim.claim_id);
+      setDocViewer((cur) =>
+        cur && cur.claim.claim_id === claim.claim_id
+          ? { ...cur, loading: false, docs: res.documents ?? [] }
+          : cur,
+      );
+    } catch (err) {
+      setDocViewer((cur) =>
+        cur && cur.claim.claim_id === claim.claim_id
+          ? {
+              ...cur,
+              loading: false,
+              error:
+                err instanceof ApiError
+                  ? err.message
+                  : '첨부 서류를 불러오지 못했어요.',
+            }
+          : cur,
+      );
     }
   };
 
@@ -380,7 +414,12 @@ export default function ClaimScreen() {
               <Text style={s.section}>최근 청구 내역</Text>
               {historyData.items.length === 0 ? <Text style={s.empty}>아직 청구한 내역이 없어요.</Text> : null}
               {historyData.items.map((c) => (
-                <ClaimCard key={c.claim_id} claim={c} onRequestCancel={setCancelTarget} />
+                <ClaimCard
+                  key={c.claim_id}
+                  claim={c}
+                  onRequestCancel={setCancelTarget}
+                  onViewDocs={handleOpenDocs}
+                />
               ))}
 
               <View style={s.note}>
@@ -469,6 +508,112 @@ export default function ClaimScreen() {
         </View>
       </Modal>
 
+      {/* 첨부 서류 미리보기 모달 (#4) */}
+      <Modal
+        visible={!!docViewer}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDocViewer(null)}
+      >
+        <View style={s.backdrop}>
+          <View style={s.docModalCard}>
+            <View style={s.docModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.modalTitle} numberOfLines={1}>
+                  {docViewer?.claim.facility_name} 첨부 서류
+                </Text>
+                <Text style={s.docModalSub}>
+                  {docViewer?.claim.claimed_at ? formatClaimDate(docViewer.claim.claimed_at) : ''}
+                  {docViewer && docViewer.docs.length > 0
+                    ? ` · ${DOC_TYPE_LABEL[docViewer.docs[docViewer.index]?.type] ?? '첨부 서류'} (${docViewer.index + 1}/${docViewer.docs.length})`
+                    : ''}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setDocViewer(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="닫기"
+                style={s.docCloseBtn}
+              >
+                <Text style={s.docCloseText}>✕</Text>
+              </Pressable>
+            </View>
+
+            {docViewer?.loading ? (
+              <View style={s.docViewerBox}>
+                <ActivityIndicator size="large" color={colors.teal} />
+                <Text style={s.docViewerHint}>첨부한 서류를 불러오는 중...</Text>
+              </View>
+            ) : docViewer?.error ? (
+              <View style={s.docViewerBox}>
+                <Text style={s.docViewerErr}>⚠ {docViewer.error}</Text>
+              </View>
+            ) : docViewer && docViewer.docs.length === 0 ? (
+              <View style={s.docViewerBox}>
+                <Text style={s.docViewerHint}>저장된 첨부 서류가 없습니다.</Text>
+              </View>
+            ) : docViewer ? (
+              <>
+                <View style={s.docViewerBox}>
+                  {docViewer.docs[docViewer.index]?.data_uri ? (
+                    <Image
+                      source={{ uri: docViewer.docs[docViewer.index].data_uri! }}
+                      style={s.docViewerImg}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Text style={s.docViewerHint}>
+                      서버에서 이 서류 이미지 파일을 찾지 못했어요.
+                    </Text>
+                  )}
+                </View>
+
+                {docViewer.docs.length > 1 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={s.docThumbRow}
+                  >
+                    {docViewer.docs.map((d, idx) => {
+                      const active = idx === docViewer.index;
+                      return (
+                        <Pressable
+                          key={`${d.url}-${idx}`}
+                          onPress={() =>
+                            setDocViewer((cur) => (cur ? { ...cur, index: idx } : cur))
+                          }
+                          style={[s.docThumbPill, active && s.docThumbPillActive]}
+                        >
+                          <Text
+                            style={[
+                              s.docThumbPillText,
+                              active && s.docThumbPillTextActive,
+                            ]}
+                          >
+                            {idx + 1}. {DOC_TYPE_LABEL[d.type] ?? d.type}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+
+                <Text style={s.docMaskNote}>
+                  🔒 주민등록번호 등 민감정보가 마스킹 처리된 제출 서류입니다.
+                </Text>
+              </>
+            ) : null}
+
+            <PrimaryButton
+              label="닫기"
+              onPress={() => setDocViewer(null)}
+              style={{ marginTop: 14 }}
+            />
+          </View>
+        </View>
+      </Modal>
+
       {/* 인앱 안내 모달 */}
       <Modal visible={!!notice} transparent animationType="fade" onRequestClose={() => setNotice(null)}>
         <View style={s.backdrop}>
@@ -494,14 +639,17 @@ export default function ClaimScreen() {
 function ClaimCard({
   claim,
   onRequestCancel,
+  onViewDocs,
 }: {
   claim: Claim;
   onRequestCancel: (claim: Claim) => void;
+  onViewDocs: (claim: Claim) => void;
 }) {
   const sup = claim.claim_status === 'SUP';
   const isReq = claim.claim_status === 'REQ';
   const isRev = claim.claim_status === 'REV';
   const canCancel = isReq || sup; // 접수(REQ) 및 반려/보완요청(SUP) 상태만 취소 가능
+  const docList = Array.isArray(claim.document_urls) ? claim.document_urls : [];
 
   return (
     <View style={[s.card, sup && s.cardSup]}>
@@ -539,17 +687,33 @@ function ClaimCard({
         </View>
       )}
 
-      {canCancel ? (
+      {(docList.length > 0 || canCancel) ? (
         <View style={s.cardFooter}>
-          <Pressable
-            onPress={() => onRequestCancel(claim)}
-            accessibilityRole="button"
-            style={({ pressed }) => [s.cancelBtn, pressed && { opacity: 0.8 }]}
-          >
-            <Text style={s.cancelBtnText}>청구 취소 · 삭제</Text>
-          </Pressable>
+          {docList.length > 0 ? (
+            <Pressable
+              onPress={() => onViewDocs(claim)}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.viewDocBtn, pressed && { opacity: 0.82 }]}
+            >
+              <Text style={s.viewDocBtnText}>
+                📎 첨부 서류 보기 ({docList.length}장)
+              </Text>
+            </Pressable>
+          ) : (
+            <View />
+          )}
+          {canCancel ? (
+            <Pressable
+              onPress={() => onRequestCancel(claim)}
+              accessibilityRole="button"
+              style={({ pressed }) => [s.cancelBtn, pressed && { opacity: 0.8 }]}
+            >
+              <Text style={s.cancelBtnText}>청구 취소 · 삭제</Text>
+            </Pressable>
+          ) : null}
         </View>
-      ) : isRev ? (
+      ) : null}
+      {isRev ? (
         <Text style={s.revLockNote}>심사가 진행 중인 청구는 직접 취소·수정할 수 없어요.</Text>
       ) : null}
     </View>
@@ -734,8 +898,20 @@ const s = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
-    alignItems: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
+  viewDocBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#E6F7F2',
+    borderWidth: 1,
+    borderColor: '#99E2D0',
+  },
+  viewDocBtnText: { fontSize: 13, fontWeight: '700', color: colors.tealDark },
   cancelBtn: {
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -746,12 +922,90 @@ const s = StyleSheet.create({
   },
   cancelBtnText: { fontSize: 13, fontWeight: '700', color: colors.error },
   revLockNote: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    marginTop: 8,
     fontSize: 12,
     fontWeight: '600',
     color: colors.muted,
+  },
+  docModalCard: {
+    width: '100%',
+    maxWidth: 380,
+    maxHeight: '88%',
+    padding: 20,
+    borderRadius: 22,
+    backgroundColor: colors.white,
+  },
+  docModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 12,
+  },
+  docModalSub: {
+    marginTop: 3,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  docCloseBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docCloseText: { fontSize: 18, color: colors.muted, fontWeight: '700' },
+  docViewerBox: {
+    width: '100%',
+    height: 320,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    padding: 8,
+  },
+  docViewerImg: {
+    width: '100%',
+    height: '100%',
+  },
+  docViewerHint: {
+    marginTop: 8,
+    fontSize: 13,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  docViewerErr: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.error,
+    textAlign: 'center',
+  },
+  docThumbRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingTop: 12,
+    paddingBottom: 2,
+  },
+  docThumbPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  docThumbPillActive: {
+    backgroundColor: '#E6F7F2',
+    borderColor: colors.teal,
+  },
+  docThumbPillText: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  docThumbPillTextActive: { color: colors.tealDark },
+  docMaskNote: {
+    marginTop: 10,
+    fontSize: 12,
+    color: colors.muted,
+    textAlign: 'center',
   },
 });

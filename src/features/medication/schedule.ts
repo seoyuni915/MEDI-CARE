@@ -2,6 +2,15 @@ import type { DayDot, DoseLog, MedicationItem, ScheduleItem } from './types';
 
 // 날짜·일정 계산 (기기 시간 기준)
 const pad = (n: number) => String(n).padStart(2, '0');
+export const DOSE_WINDOW_MINUTES = 120; // 복용 예정 시각 기준 2시간(120분) 경과 시 미복용 처리
+
+export const toMinutes = (hhmm: string) => {
+  const [h, m] = hhmm.slice(0, 5).split(':').map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+};
+
+export const currentTimeHHMM = (now = new Date()) =>
+  `${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
 export const toDateKey = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -75,14 +84,24 @@ export function dayDot(
   dateKey: string,
   meds: MedicationItem[],
   logsByDay: Map<string, Map<number, DoseLog>>,
+  now = new Date(),
 ): DayDot {
-  if (dateKey > todayKey()) return 'none';
+  const today = toDateKey(now);
+  if (dateKey > today) return 'none';
   const active = activeMeds(meds, dateKey);
   if (active.length === 0) return 'none';
-  const taken = takenCount(active, logsByDay.get(dateKey));
-  if (taken === 0) return 'missed';
-  if (taken < active.length) return 'partial';
-  return 'all';
+  const dayLogs = logsByDay.get(dateKey);
+  const taken = takenCount(active, dayLogs);
+  if (taken >= active.length) return 'all';
+  if (taken > 0) return 'partial';
+  if (dateKey === today) {
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const hasMissed = active.some(
+      (m) => !dayLogs?.has(m.medication_id) && nowMin > toMinutes(m.dose_time) + DOSE_WINDOW_MINUTES,
+    );
+    return hasMissed ? 'missed' : 'none';
+  }
+  return 'missed';
 }
 
 export function monthlyAdherence(
@@ -114,7 +133,7 @@ export function buildSchedule(
   now = new Date(),
 ): ScheduleItem[] {
   const today = toDateKey(now);
-  const nowTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
   const dayLogs = logsByDay.get(dateKey);
 
   return activeMeds(meds, dateKey)
@@ -122,10 +141,18 @@ export function buildSchedule(
     .map((medication) => {
       const log = dayLogs?.get(medication.medication_id) ?? null;
       let status: ScheduleItem['status'];
-      if (log) status = 'taken';
-      else if (dateKey < today) status = 'missed';
-      else if (dateKey === today && formatDoseTime(medication.dose_time) <= nowTime) status = 'now';
-      else status = 'upcoming';
+      if (log) {
+        status = 'taken';
+      } else if (dateKey < today) {
+        status = 'missed';
+      } else if (dateKey > today) {
+        status = 'upcoming';
+      } else {
+        const doseMin = toMinutes(medication.dose_time);
+        if (nowMin < doseMin) status = 'upcoming';
+        else if (nowMin <= doseMin + DOSE_WINDOW_MINUTES) status = 'now';
+        else status = 'missed';
+      }
       return { medication, status, log };
     });
 }

@@ -51,3 +51,14 @@ export interface CreateClaimResult {
 export interface AttachedDoc extends ClaimDocument {
   preview: string; // data URI
 }
+
+export interface ClaimDocumentPreview extends ClaimDocument {
+  data_uri: string | null;
+  missing?: boolean;
+}
+
+export interface ClaimDocumentsResponse {
+  claim_id: number;
+  facility_name: string;
+  documents: ClaimDocumentPreview[];
+}

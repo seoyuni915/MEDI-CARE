@@ -612,17 +612,22 @@ app.get("/api/home", requireAuth, async (req, res, next) => {
     ).length;
 
     const kstNowObj = new Date(Date.now() + 9 * 60 * 60 * 1000);
-    const nowHHMM = `${String(kstNowObj.getUTCHours()).padStart(2, "0")}:${String(
-      kstNowObj.getUTCMinutes(),
-    ).padStart(2, "0")}`;
+    const nowMin = kstNowObj.getUTCHours() * 60 + kstNowObj.getUTCMinutes();
+    const toMin = (t) => {
+      const [h, m] = String(t || "00:00").slice(0, 5).split(":").map(Number);
+      return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+    };
 
     const pendingMeds = activeTodayMeds.filter(
       (m) => !takenIdSet.has(Number(m.medication_id)),
     );
-    const nextMed =
-      pendingMeds.find((m) => String(m.dose_time || "").slice(0, 5) >= nowHHMM) ||
-      pendingMeds[0] ||
-      null;
+    // 현재 복용 가능(예정 시각 ~ 2시간 이내) 약 우선, 없으면 이후 예정 약 선택 (2시간 경과 미복용 제외)
+    const activeNowMed = pendingMeds.find((m) => {
+      const dm = toMin(m.dose_time);
+      return nowMin >= dm && nowMin <= dm + 120;
+    });
+    const upcomingMed = pendingMeds.find((m) => toMin(m.dose_time) > nowMin);
+    const nextMed = activeNowMed || upcomingMed || null;
 
     const totalKcal = todayDiets.reduce(
       (sum, d) => sum + (Number(d.intake_kcal) || 0),

@@ -38,6 +38,7 @@ import {
 } from '@/features/medication/api';
 import {
   addDaysKey,
+  currentTimeHHMM,
   formatShortDate,
   todayKey,
 } from '@/features/medication/schedule';
@@ -472,15 +473,22 @@ export default function MedicationAdd() {
 
     const saved: number[] = [];
     let current: { key: number; savedIdx: number[] } | null = null;
+    const today = todayKey();
+    const nowHHMM = currentTimeHHMM();
     try {
       for (const e of entries) {
         current = { key: e.key, savedIdx: [] };
         for (const [i, time] of e.times.entries()) {
+          // 오늘 시작 약을 등록할 때 이미 지난 복용 시간(예: 오후 등록 시 오전 시간)은 내일부터 시작
+          const effectiveStartDate =
+            startDate === today && time < nowHHMM
+              ? addDaysKey(startDate, 1)
+              : startDate;
           await createMedication({
             drug_name: e.name.trim(),
             dose_time: time,
             reg_method: e.method,
-            start_date: startDate,
+            start_date: effectiveStartDate,
             duration_days: parseDays(e.days),
           });
           current.savedIdx.push(i);
@@ -775,6 +783,22 @@ export default function MedicationAdd() {
                       {isCount(entry.count) ? ` · 1일 ${entry.count}회` : ''}
                     </Text>
                   ) : null}
+                  {(() => {
+                    const today = todayKey();
+                    const nowHHMM = currentTimeHHMM();
+                    if (startDate !== today) return null;
+                    const passedTimes = entry.times.filter(
+                      (t) => isTime(t) && t < nowHHMM,
+                    );
+                    if (passedTimes.length === 0) return null;
+                    return (
+                      <Text style={styles.passedHint}>
+                        ℹ 이미 지난 시간({passedTimes.join(', ')})은 오늘 일정에
+                        생성되지 않고 내일({formatShortDate(addDaysKey(today, 1))}
+                        )부터 시작돼요.
+                      </Text>
+                    );
+                  })()}
                 </View>
               ))}
 
@@ -1263,5 +1287,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: '#991B1B',
+  },
+  passedHint: {
+    marginTop: 6,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+    color: '#0F766E',
   },
 });

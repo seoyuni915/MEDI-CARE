@@ -2,6 +2,7 @@ import type { PublicUser } from '../../../types/database';
 import { request } from '@/lib/api';
 import type {
   AllergyCheckResult,
+  BatchDoseLogResult,
   DoseLog,
   DrugInfo,
   MedicationItem,
@@ -88,8 +89,22 @@ export const verifyPill = (medicationId: number, imageBase64: string) =>
     auth: true,
   });
 
+export const verifyPillsBatch = (medicationIds: number[], imageBase64: string) =>
+  request<VerifyResult>('/api/medications/verify-batch', {
+    method: 'POST',
+    body: { medication_ids: medicationIds, image_base64: imageBase64 },
+    auth: true,
+  });
+
 export const logDose = (medicationId: number, doseToken: string) =>
   request<DoseLog>(`/api/medications/${medicationId}/logs`, {
+    method: 'POST',
+    body: { dose_token: doseToken },
+    auth: true,
+  });
+
+export const logDoseBatch = (doseToken: string) =>
+  request<BatchDoseLogResult>('/api/medications/logs-batch', {
     method: 'POST',
     body: { dose_token: doseToken },
     auth: true,

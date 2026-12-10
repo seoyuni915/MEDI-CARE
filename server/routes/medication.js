@@ -59,72 +59,138 @@ function toGeminiImagePart(rawBase64) {
   return { inline_data: { mime_type: 'image/jpeg', data: s } };
 }
 
-// Gemini Vision 알약 / 약봉투 AR 복약 판별 (M-03-1) — 등록 약품·식약처 성상 기반 엄격 일치 판별
-async function matchPill(imageBase64, medication, drugInfo = null) {
-  if (!imageBase64) return null;
+// Gemini Vision 알약 / 약봉투 AR 복약 판별 (M-03-1) — 단일·묶음 공통 (개수 + 대략적 모양/색깔 확인)
+async function matchPillsBatch(imageBase64, medications, drugInfoById = {}) {
+  if (!imageBase64 || !Array.isArray(medications) || medications.length === 0) return null;
+  const expectedCount = medications.length;
+
   if (imageBase64 === 'DEMO_PILL_IMAGE_BASE64') {
-    return { matched: true, rate: 92, reason: '시연용 샘플 이미지로 복약 확인 완료' };
+    return {
+      matched: true,
+      rate: 94,
+      expected_count: expectedCount,
+      detected_count: expectedCount,
+      detected_drug: medications.map((m) => m.drug_name).join(', '),
+      reason:
+        expectedCount > 1
+          ? `시연용 샘플 이미지로 ${expectedCount}종 약 복약 확인 완료`
+          : '시연용 샘플 이미지로 복약 확인 완료',
+    };
   }
 
-  const refLines = [`- 등록 약품명: "${medication.drug_name}"`];
-  if (drugInfo?.item_name) refLines.push(`- 식약처 정식 제품명: "${drugInfo.item_name}"`);
-  if (drugInfo?.entp_name) refLines.push(`- 제조/판매사: "${drugInfo.entp_name}"`);
-  if (drugInfo?.ingredients) refLines.push(`- 주성분: "${drugInfo.ingredients}"`);
-  if (drugInfo?.chart) refLines.push(`- 식약처 성상(모양·색상·제형): "${drugInfo.chart}"`);
+  const drugLines = medications.map((m, idx) => {
+    const info = drugInfoById[m.medication_id] || null;
+    const parts = [`${idx + 1}. 등록명: "${m.drug_name}"`];
+    if (info?.item_name && info.item_name !== m.drug_name) {
+      parts.push(`정식명: "${info.item_name}"`);
+    }
+    if (info?.chart) {
+      parts.push(`성상(모양·색깔): "${info.chart}"`);
+    }
+    return parts.join(' / ');
+  });
 
-  const prompt = `당신은 시니어 복약 관리 앱(MEDI:CARE)의 엄격한 복약 일치 검증 AI입니다.
-사용자가 지금 복용해야 하는 목표 약품 정보는 다음과 같습니다:
-${refLines.join('\n')}
+  const prompt = `당신은 시니어 복약 관리 앱(MEDI:CARE)의 복약 인증 AI입니다.
+사용자가 지금 한 번에 복용해야 하는 목표 약품 목록(총 ${expectedCount}개)은 다음과 같습니다:
+${drugLines.join('\n')}
 
-첨부된 사진을 분석하여, 촬영된 약품이 위 목표 약품과 **실제로 일치하는지** 엄격하게 판별하세요.
+첨부된 사진을 보고 아래 순서대로 판별하세요.
 
-[엄격한 판정 기준]
-1. 사진에 다른 약품명·브랜드명·성분명이 적혀 있는 경우 (예: 목표 약이 노바스크인데 타이레놀·게보린·메트포르민·비타민 등 다른 약이 찍힘):
-   → 반드시 is_target_match: false, match_rate: 0~25, reason에 "촬영된 약(감지된 이름)이 등록된 약과 다릅니다" 명시.
-2. 약봉투·처방전·약상자·PTP 포장·약병에 목표 약품명 또는 핵심 성분명(한글/영문)이 명확히 확인되는 경우:
-   → is_target_match: true, match_rate: 85~99.
-3. 글자가 보이지 않는 낱알(알약/캡슐)만 촬영된 경우:
-   - 위 '식약처 성상' 정보가 제공되었고, 사진 속 알약의 색상·모양·제형(정제/캡슐 등)이 성상과 일치하면: is_target_match: true, match_rate: 72~84.
-   - 사진 속 알약의 색상·모양·제형이 식약처 성상과 명백히 다르면 (예: 흰색 정제인데 노란색/빨간색/캡슐 등): 반드시 is_target_match: false, match_rate: 10~35.
-   - 식약처 성상 정보가 없고 약품명 글자도 전혀 보이지 않아 목표 약인지 판별할 수 없으면: is_target_match: false, match_rate: 20~45, reason에 "약 이름이 보이는 포장이나 약봉투를 함께 촬영해 주세요" 안내.
-4. 의약품과 무관한 사물(빈 손, 책상, 음식, 풍경, 사람 등)이거나 너무 흐려 식별 불가인 경우:
-   → is_medicine: false, is_target_match: false, match_rate: 0~20.
+[판정 기준]
+1. 의약품 여부 (is_medicine):
+   - 알약, 캡슐, 가루약 포, 1회분 약포지, PTP 약포장, 약봉투, 약병 등 실제 의약품이 촬영되었는지 확인하세요.
+   - 빈 손, 책상, 음식, 풍경, 사람 등 의약품과 무관한 사물이면 반드시 is_medicine: false, is_target_match: false.
+
+2. 다른 약품명 배제 (is_target_match):
+   - 사진 속 포장·상자·약봉투에 약품명 글자가 읽히는데, 위 목표 목록과 명백히 다른 약(예: 목표는 노바스크인데 타이레놀·게보린·비타민 등)이 적혀 있으면 반드시 is_target_match: false, match_rate: 0~25.
+
+3. 개수 확인 (detected_count, count_matched — 최우선 중요!):
+   - 낱알(알약·캡슐·가루약 포)을 촬영한 경우, 사진에 보이는 알약/캡슐 총 개수를 정확히 세어 detected_count에 정수로 적으세요.
+   - 목표 개수(${expectedCount}개)와 사진 속 개수가 정확히 일치할 때만 count_matched: true.
+   - 개수가 다르다면(예: ${expectedCount}개여야 하는데 더 적거나 많음) 반드시 count_matched: false, is_target_match: false로 판정하고 reason에 개수가 맞지 않음을 구체적으로 안내하세요.
+   - 예외: 1회분 처방 약포지(포장된 약봉투) 안에 약들이 들어있어 겉포장이나 안쪽 알약이 확인되는 경우, 안에 들어있는 알약 개수가 보이거나 목표 약품명이 포장지에 적혀 있으면 개수를 최대한 판별하되 포장지에 목표 약품명이 명시된 경우 count_matched: true 허용.
+
+4. 대략적인 모양·색깔 확인 (appearance_matched):
+   - 알약 표면의 미세한 각인·문자 판독까지는 요구하지 마세요.
+   - 위 목록에 '성상(모양·색깔)'이 적혀 있다면, 사진 속 알약들의 **대략적인 색깔(흰색/노란색/분홍색/파란색 등)과 모양·제형(원형·타원형 정제 vs 캡슐)** 이 대체로 일치하는지 확인하세요.
+   - 색깔이나 제형이 명백히 모순되는 경우(예: 흰색 정제여야 하는데 빨간 캡슐이나 검정 정제가 찍힘)만 appearance_matched: false, is_target_match: false로 판정하세요.
+   - 성상 정보가 없거나 색깔·모양이 대체로 비슷하면 appearance_matched: true로 판정하세요.
 
 아래 JSON만 출력하세요:
 {
   "is_medicine": boolean,
+  "detected_count": 정수 또는 null (사진에서 확인된 알약/캡슐 총 개수),
+  "count_matched": boolean,
+  "appearance_matched": boolean,
   "is_target_match": boolean,
-  "detected_drug": "사진에서 읽힌 약품명 또는 알약 외형 설명 (예: 타이레놀정 500mg, 흰색 원형 정제, 의약품 아님)",
+  "detected_drug": "사진 속 약 외형 또는 인식된 약품명 요약 (예: 흰색 원형 정제 2알·노란 캡슐 1알)",
   "match_rate": 0에서 100 사이 정수,
-  "reason": "한국어 1문장 판별 사유 (55자 이내)"
+  "reason": "한국어 1문장 판별 사유 (60자 이내)"
 }`;
 
   try {
     const parsed = await callGeminiJson(
       [{ text: prompt }, toGeminiImagePart(imageBase64)],
-      { temperature: 0, timeoutMs: 22000 },
+      { temperature: 0, timeoutMs: 25000 },
     );
     const rawRate = Number(parsed?.match_rate);
     const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(100, Math.round(rawRate))) : 0;
     const isMed = Boolean(parsed?.is_medicine);
-    const isTargetMatch = isMed && Boolean(parsed?.is_target_match) && rate >= 65;
-    const finalRate = isTargetMatch ? Math.max(rate, 70) : Math.min(rate, 39);
+    const detectedCount =
+      parsed?.detected_count !== null &&
+      parsed?.detected_count !== undefined &&
+      Number.isFinite(Number(parsed.detected_count))
+        ? Math.max(0, Math.round(Number(parsed.detected_count)))
+        : null;
+    const countMatched =
+      Boolean(parsed?.count_matched) &&
+      (detectedCount === null || detectedCount === expectedCount);
+    const appearanceMatched = parsed?.appearance_matched !== false;
+    const isTargetMatch =
+      isMed &&
+      countMatched &&
+      appearanceMatched &&
+      Boolean(parsed?.is_target_match) &&
+      rate >= 60;
+    const finalRate = isTargetMatch ? Math.max(rate, 72) : Math.min(rate, 39);
     const detected =
       typeof parsed?.detected_drug === 'string' && parsed.detected_drug.trim()
-        ? parsed.detected_drug.trim().slice(0, 60)
+        ? parsed.detected_drug.trim().slice(0, 80)
         : '';
     const rawReason =
       typeof parsed?.reason === 'string' && parsed.reason.trim()
-        ? parsed.reason.trim().slice(0, 120)
+        ? parsed.reason.trim().slice(0, 140)
         : '';
-    const reason = rawReason
-      ? rawReason
-      : isTargetMatch
-        ? `${medication.drug_name}과 일치하는 약으로 확인되었어요.`
-        : isMed && detected
-          ? `촬영된 약(${detected})이 등록된 약(${medication.drug_name})과 일치하지 않아요.`
-          : '등록된 약을 확인하지 못했어요. 약 이름이 보이게 다시 촬영해 주세요.';
-    return { matched: isTargetMatch, rate: finalRate, reason, detected_drug: detected || null };
+
+    let reason = rawReason;
+    if (!isTargetMatch) {
+      if (!isMed) {
+        reason = rawReason || '사진에서 복용할 약을 찾지 못했어요. 알약이나 약봉투를 촬영해 주세요.';
+      } else if (!countMatched) {
+        reason =
+          detectedCount !== null
+            ? `복용할 약은 ${expectedCount}개인데 사진에는 ${detectedCount}개가 확인돼요. 개수를 맞춰 다시 촬영해 주세요.`
+            : rawReason || `복용할 약 ${expectedCount}개가 모두 보이도록 다시 촬영해 주세요.`;
+      } else if (!appearanceMatched) {
+        reason = rawReason || '등록된 약의 모양·색깔과 다른 약으로 확인돼요.';
+      } else if (!reason) {
+        reason = '등록된 약과 일치하지 않아요. 복용할 약을 다시 확인해 주세요.';
+      }
+    } else if (!reason) {
+      reason =
+        expectedCount > 1
+          ? `${expectedCount}개 약의 개수와 모양·색깔이 확인되었어요.`
+          : `${medications[0].drug_name} 확인이 완료되었어요.`;
+    }
+
+    return {
+      matched: isTargetMatch,
+      rate: finalRate,
+      expected_count: expectedCount,
+      detected_count: detectedCount,
+      detected_drug: detected || null,
+      reason,
+    };
   } catch (err) {
     console.error('[medications/verify] Gemini 판별 실패:', err.message);
     return null;
@@ -882,7 +948,164 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
     return ok(res, { drug_name: drugName });
   });
 
-  // AR 사진 판별 (M-03-1) — 식약처 성상/성분 + Gemini Vision 엄격 일치 판별 후 dose_token 발급
+  // AR 묶음 사진 판별 (같은 처방전/시간대 약 한 번에 인증 — 개수 + 대략적 모양/색깔 확인)
+  router.post('/api/medications/verify-batch', async (req, res, next) => {
+    const image = req.body?.image_base64;
+    const rawIds = Array.isArray(req.body?.medication_ids) ? req.body.medication_ids : [];
+    const medIds = Array.from(
+      new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)),
+    ).slice(0, 10);
+
+    if (!image) return fail(res, 400, '사진이 필요합니다.');
+    if (medIds.length === 0) return fail(res, 400, '인증할 약을 선택해 주세요.');
+
+    try {
+      const placeholders = medIds.map(() => '?').join(',');
+      const [rows] = await pool.query(
+        `SELECT medication_id, drug_name, ${TIME_COL('dose_time')} AS dose_time, reg_method
+           FROM medications
+          WHERE user_id = ? AND medication_id IN (${placeholders})
+          ORDER BY dose_time ASC, medication_id ASC`,
+        [req.userId, ...medIds],
+      );
+      if (rows.length === 0) return fail(res, 404, '인증할 약을 찾을 수 없습니다.');
+
+      const drugInfoById = {};
+      if (image !== 'DEMO_PILL_IMAGE_BASE64') {
+        const uniqueNames = Array.from(new Set(rows.map((r) => r.drug_name.trim())));
+        const infoByName = new Map();
+        await Promise.all(
+          uniqueNames.map(async (name) => {
+            const info = await fetchDrugInfo(name).catch(() => null);
+            infoByName.set(name, info);
+          }),
+        );
+        for (const r of rows) {
+          drugInfoById[r.medication_id] = infoByName.get(r.drug_name.trim()) ?? null;
+        }
+      }
+
+      const verified = await matchPillsBatch(image, rows, drugInfoById);
+      if (!verified) return fail(res, 502, 'AI 사진 판별에 실패했어요. 다시 촬영해 주세요.');
+
+      const matched = Boolean(verified.matched) && verified.rate >= 70;
+      const verifiedIds = rows.map((r) => Number(r.medication_id));
+      const doseToken = matched
+        ? jwt.sign(
+            {
+              sub: String(req.userId),
+              medication_ids: verifiedIds,
+              rate: verified.rate,
+              purpose: 'dose_batch',
+            },
+            jwtSecret,
+            { expiresIn: DOSE_TOKEN_TTL },
+          )
+        : null;
+
+      return ok(res, {
+        matched,
+        match_rate: verified.rate,
+        dose_token: doseToken,
+        reason: verified.reason,
+        expected_count: verified.expected_count,
+        detected_count: verified.detected_count ?? null,
+        detected_drug: verified.detected_drug ?? null,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // 묶음 복용 인증 기록 + 포인트 일괄 적립 (신규 인증 약당 +20P)
+  router.post('/api/medications/logs-batch', async (req, res, next) => {
+    let payload;
+    try {
+      payload = jwt.verify(String(req.body?.dose_token ?? ''), jwtSecret);
+      if (
+        payload.purpose !== 'dose_batch' ||
+        Number(payload.sub) !== req.userId ||
+        !Array.isArray(payload.medication_ids) ||
+        payload.medication_ids.length === 0
+      ) {
+        throw new Error('mismatch');
+      }
+    } catch {
+      return fail(res, 400, '사진으로 약을 먼저 확인해 주세요.');
+    }
+
+    const medIds = Array.from(
+      new Set(payload.medication_ids.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)),
+    );
+    if (medIds.length === 0) return fail(res, 400, '인증할 약 정보가 올바르지 않습니다.');
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const placeholders = medIds.map(() => '?').join(',');
+      const [medRows] = await conn.query(
+        `SELECT medication_id, drug_name, ${TIME_COL('dose_time')} AS dose_time, reg_method
+           FROM medications
+          WHERE user_id = ? AND medication_id IN (${placeholders})`,
+        [req.userId, ...medIds],
+      );
+      if (medRows.length === 0) {
+        await conn.rollback();
+        return fail(res, 404, '약을 찾을 수 없습니다.');
+      }
+
+      const now = kstNow();
+      const today = now.slice(0, 10);
+      const [existingLogs] = await conn.query(
+        `SELECT medication_id FROM medi_logs
+          WHERE medication_id IN (${placeholders}) AND dosed_at >= ? AND dosed_at < ?`,
+        [...medIds, `${today} 00:00:00`, `${nextDay(today)} 00:00:00`],
+      );
+      const takenSet = new Set(existingLogs.map((r) => Number(r.medication_id)));
+      const toLog = medRows.filter((m) => !takenSet.has(Number(m.medication_id)));
+
+      if (toLog.length === 0) {
+        await conn.rollback();
+        return fail(res, 409, '오늘은 이미 해당 약들의 복용 인증을 마쳤어요.');
+      }
+
+      let totalEarned = 0;
+      const loggedIds = [];
+      for (const med of toLog) {
+        await conn.query(
+          'INSERT INTO medi_logs (medication_id, ar_match_rate, earned_points, dosed_at) VALUES (?, ?, ?, ?)',
+          [med.medication_id, payload.rate, POINTS_PER_DOSE, now],
+        );
+        await conn.query(
+          'INSERT INTO reward_logs (user_id, earn_detail, category, point_delta, processed_at) VALUES (?, ?, ?, ?, ?)',
+          [req.userId, `복약 인증: ${med.drug_name}`.slice(0, 200), REWARD_CATEGORY, POINTS_PER_DOSE, now],
+        );
+        totalEarned += POINTS_PER_DOSE;
+        loggedIds.push(Number(med.medication_id));
+      }
+
+      await conn.query('UPDATE users SET points = points + ? WHERE user_id = ?', [totalEarned, req.userId]);
+      await conn.commit();
+
+      return ok(
+        res,
+        {
+          logged_ids: loggedIds,
+          logged_count: loggedIds.length,
+          total_earned_points: totalEarned,
+          dosed_at: now,
+        },
+        201,
+      );
+    } catch (err) {
+      await conn.rollback();
+      return next(err);
+    } finally {
+      conn.release();
+    }
+  });
+
+  // AR 사진 판별 (M-03-1) — 개수·대략적 모양/색깔 + Gemini Vision 판별 후 dose_token 발급
   router.post('/api/medications/:id/verify', async (req, res, next) => {
     const image = req.body?.image_base64;
     if (!image) return fail(res, 400, '사진이 필요합니다.');
@@ -895,7 +1118,7 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
           ? null
           : await fetchDrugInfo(med.drug_name).catch(() => null);
 
-      const verified = await matchPill(image, med, drugInfo);
+      const verified = await matchPillsBatch(image, [med], { [med.medication_id]: drugInfo });
       if (!verified) return fail(res, 502, 'AI 사진 판별에 실패했어요. 다시 촬영해 주세요.');
 
       const matched = Boolean(verified.matched) && verified.rate >= 70;
@@ -911,6 +1134,8 @@ module.exports = function medicationRoutes({ pool, requireAuth, jwtSecret }) {
         match_rate: verified.rate,
         dose_token: doseToken,
         reason: verified.reason,
+        expected_count: verified.expected_count,
+        detected_count: verified.detected_count ?? null,
         detected_drug: verified.detected_drug ?? null,
       });
     } catch (err) {
