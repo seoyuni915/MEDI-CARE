@@ -482,13 +482,11 @@ export default function Home() {
               onPress={() => router.push('/health')}
             >
               <View style={styles.menuCardTop}>
-                <View style={[styles.menuIconWrap, { backgroundColor: '#ECFDF5' }]}>
-                  <Image
-                    source={ICONS.heart}
-                    style={styles.menuIconImage}
-                    contentFit="contain"
-                  />
-                </View>
+                <Image
+                  source={ICONS.heart}
+                  style={styles.menuIconImage}
+                  contentFit="contain"
+                />
                 <Text style={styles.menuChevron}>›</Text>
               </View>
               <Text style={styles.menuCardTitle}>건강</Text>
@@ -501,13 +499,11 @@ export default function Home() {
               onPress={() => router.push('/medication')}
             >
               <View style={styles.menuCardTop}>
-                <View style={[styles.menuIconWrap, { backgroundColor: '#E6F7F4' }]}>
-                  <Image
-                    source={ICONS.pill}
-                    style={styles.menuIconImage}
-                    contentFit="contain"
-                  />
-                </View>
+                <Image
+                  source={ICONS.pill}
+                  style={styles.menuIconImage}
+                  contentFit="contain"
+                />
                 <Text style={styles.menuChevron}>›</Text>
               </View>
               <Text style={styles.menuCardTitle}>복약</Text>
@@ -522,13 +518,11 @@ export default function Home() {
               onPress={() => router.push('/claim')}
             >
               <View style={styles.menuCardTop}>
-                <View style={[styles.menuIconWrap, { backgroundColor: '#EFF6FF' }]}>
-                  <Image
-                    source={ICONS.receipt}
-                    style={styles.menuIconImage}
-                    contentFit="contain"
-                  />
-                </View>
+                <Image
+                  source={ICONS.receipt}
+                  style={styles.menuIconImage}
+                  contentFit="contain"
+                />
                 <Text style={styles.menuChevron}>›</Text>
               </View>
               <Text style={styles.menuCardTitle}>실비</Text>
@@ -541,13 +535,11 @@ export default function Home() {
               onPress={() => router.push('/insurance')}
             >
               <View style={styles.menuCardTop}>
-                <View style={[styles.menuIconWrap, { backgroundColor: '#F3E8FF' }]}>
-                  <Image
-                    source={ICONS.shield}
-                    style={styles.menuIconImage}
-                    contentFit="contain"
-                  />
-                </View>
+                <Image
+                  source={ICONS.shield}
+                  style={styles.menuIconImage}
+                  contentFit="contain"
+                />
                 <Text style={styles.menuChevron}>›</Text>
               </View>
               <Text style={styles.menuCardTitle}>보험</Text>
@@ -911,16 +903,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 14,
   },
-  menuIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   menuIconImage: {
-    width: 26,
-    height: 26,
+    width: 42,
+    height: 42,
   },
   menuChevron: {
     fontSize: 20,
