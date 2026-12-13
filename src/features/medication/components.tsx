@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { colors, shadows } from '@/constants/theme';
+import { svgToDataUri } from '@/lib/svg';
 import type { CalendarCell } from './schedule';
 import { WEEKDAY_LABELS, todayKey } from './schedule';
 import type { DayDot } from './types';
@@ -18,8 +19,12 @@ export const medColors = {
   ringTrack: '#E2E8F0',
 };
 
-const PILL_ICON_SVG =
-  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26" fill="none"><rect x="3" y="8.5" width="20" height="9" rx="4.5" stroke="%231E9886" stroke-width="2.2" transform="rotate(-45 13 13)"/><line x1="10" y1="10" x2="16" y2="16" stroke="%231E9886" stroke-width="2.2"/></svg>';
+const PILL_ICON_SVG = svgToDataUri(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24">' +
+    '<path d="M10.5 20.5l10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7z" fill="none" stroke="#1E9886" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M8.5 8.5l7 7" fill="none" stroke="#1E9886" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '</svg>',
+);
 
 export function PillIcon() {
   return (
@@ -50,14 +55,15 @@ export function AdherenceRing({
 
   const progressCircle =
     p > 0
-      ? `<circle cx="${half}" cy="${half}" r="${r}" stroke="%231E9886" stroke-width="${stroke}" fill="none" stroke-dasharray="${dash} ${c}" stroke-linecap="round" transform="rotate(-90 ${half} ${half})"/>`
+      ? `<circle cx="${half}" cy="${half}" r="${r}" stroke="#1E9886" stroke-width="${stroke}" fill="none" stroke-dasharray="${dash} ${c}" stroke-linecap="round" transform="rotate(-90 ${half} ${half})"/>`
       : '';
 
-  const ringUri =
-    `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
-    `<circle cx="${half}" cy="${half}" r="${r}" stroke="%23E5E7EB" stroke-width="${stroke}" fill="none"/>` +
-    progressCircle +
-    `</svg>`;
+  const ringUri = svgToDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
+      `<circle cx="${half}" cy="${half}" r="${r}" stroke="#E5E7EB" stroke-width="${stroke}" fill="none"/>` +
+      progressCircle +
+      `</svg>`,
+  );
 
   return (
     <View

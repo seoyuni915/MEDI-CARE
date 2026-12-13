@@ -17,6 +17,7 @@ import { colors, shadows, sizes } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError, request } from '@/lib/api';
 import { formatBloodType, manAge } from '@/lib/format';
+import { svgToDataUri } from '@/lib/svg';
 import {
   getDoseReminderEnabled,
   setDoseReminderEnabled,
@@ -24,8 +25,11 @@ import {
 } from '@/features/medication/notifications';
 import { fetchMedications } from '@/features/medication/api';
 
-const LOGOUT_ICON_SVG =
-  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%23DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>';
+const LOGOUT_ICON_SVG = svgToDataUri(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="#DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '</svg>',
+);
 
 // 마이페이지 (P-01) — 프로필 요약, 리워드 지갑, 응급수첩·의료정보 수정, 신체정보, 알림/EMR 설정, 로그아웃
 export default function MyPage() {
